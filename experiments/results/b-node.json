@@ -1,0 +1,861 @@
+{
+  "experiment": "b",
+  "startedAt": "2027-01-01T17:15:59.292Z",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memoryGiB": 16
+  },
+  "runs": [
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 64.58765300000002,
+          "microsecondsPerSwitch": 0.6458765300000002,
+          "microsecondsPerPlainCall": 0.009677269999999965
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 65.76291800000001,
+          "microsecondsPerSwitch": 0.6576291800000001,
+          "microsecondsPerPlainCall": 0.007037349999999947
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 68.560125,
+          "microsecondsPerSwitch": 0.68560125,
+          "microsecondsPerPlainCall": 0.007101790000000108
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 65.889568,
+          "microsecondsPerSwitch": 0.65889568,
+          "microsecondsPerPlainCall": 0.007707929999999977
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 62.90754200000001,
+          "microsecondsPerSwitch": 0.62907542,
+          "microsecondsPerPlainCall": 0.006432280000000219
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 63.56551200000001,
+          "microsecondsPerSwitch": 0.6356551200000001,
+          "microsecondsPerPlainCall": 0.005771900000000016
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 64.32369,
+          "microsecondsPerSwitch": 0.6432369,
+          "microsecondsPerPlainCall": 0.006509409999999889
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 61.478766999999976,
+          "microsecondsPerSwitch": 0.6147876699999998,
+          "microsecondsPerPlainCall": 0.005923659999999984
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 65.63940699999998,
+          "microsecondsPerSwitch": 0.6563940699999998,
+          "microsecondsPerPlainCall": 0.006080649999999821
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 64.92499899999999,
+          "microsecondsPerSwitch": 0.6492499899999999,
+          "microsecondsPerPlainCall": 0.007698259999999948
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 65.593583,
+          "microsecondsPerSwitch": 0.65593583,
+          "microsecondsPerPlainCall": 0.006224079999999787
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 66.103196,
+          "microsecondsPerSwitch": 0.66103196,
+          "microsecondsPerPlainCall": 0.006397180000000162
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 65.33570799999998,
+          "microsecondsPerSwitch": 0.6533570799999998,
+          "microsecondsPerPlainCall": 0.0058358799999999175
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 64.530047,
+          "microsecondsPerSwitch": 0.64530047,
+          "microsecondsPerPlainCall": 0.008209229999999934
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 100,
+        "switches": 1000,
+        "depth": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "100本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 66.66538499999999,
+          "microsecondsPerSwitch": 0.6666538499999998,
+          "microsecondsPerPlainCall": 0.006065069999999935
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1,
+        "switches": 100000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 20.717329000000007,
+          "microsecondsPerSwitch": 0.20717329000000007,
+          "microsecondsPerPlainCall": 0.005479109999999992
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1,
+        "switches": 100000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 19.899021000000005,
+          "microsecondsPerSwitch": 0.19899021000000006,
+          "microsecondsPerPlainCall": 0.005748649999999884
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1,
+        "switches": 100000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 27.714505000000003,
+          "microsecondsPerSwitch": 0.27714505,
+          "microsecondsPerPlainCall": 0.009024100000000033
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1,
+        "switches": 100000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 20.680206,
+          "microsecondsPerSwitch": 0.20680205999999998,
+          "microsecondsPerPlainCall": 0.0058119400000001065
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1,
+        "switches": 100000,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 19.964641999999998,
+          "microsecondsPerSwitch": 0.19964641999999996,
+          "microsecondsPerPlainCall": 0.007120789999999886
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1000,
+        "switches": 100,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1000本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 43.80727999999999,
+          "microsecondsPerSwitch": 0.43807279999999993,
+          "microsecondsPerPlainCall": 0.00810844000000003
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1000,
+        "switches": 100,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1000本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 44.049255999999986,
+          "microsecondsPerSwitch": 0.44049255999999987,
+          "microsecondsPerPlainCall": 0.008064019999999915
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1000,
+        "switches": 100,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1000本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 42.84021099999998,
+          "microsecondsPerSwitch": 0.42840210999999984,
+          "microsecondsPerPlainCall": 0.008240160000000003
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1000,
+        "switches": 100,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1000本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 43.928297,
+          "microsecondsPerSwitch": 0.43928297,
+          "microsecondsPerPlainCall": 0.008756180000000028
+        }
+      }
+    },
+    {
+      "params": {
+        "tasks": 1000,
+        "switches": 100,
+        "depth": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "1000本の処理が、すべて正しい結果で終わる",
+            "pass": true
+          },
+          {
+            "name": "全部の処理が1回ずつ順番に進む",
+            "pass": true
+          },
+          {
+            "name": "間にJavaScriptの呼び出しが挟まると、中断できずSuspendErrorになる",
+            "pass": true
+          },
+          {
+            "name": "未変換メソッドをJavaScriptで変換し、関数参照で受け取ってから呼べば中断できる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "switches": 100000,
+          "elapsedMs": 42.954710000000006,
+          "microsecondsPerSwitch": 0.42954710000000007,
+          "microsecondsPerPlainCall": 0.00833157
+        }
+      }
+    }
+  ]
+}
