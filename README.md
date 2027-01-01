@@ -14,3 +14,14 @@ scripts/setup.sh
 source scripts/env.sh
 npm test
 ```
+
+## 本物のJava 25との比較
+
+同じclassを本物のJava 25と自作JVMで動かし、標準出力、捕捉されなかった例外、終了コードを比べます。
+
+```
+npm run compare -- test/fixtures/java/Hello.java
+npm run compare -- -cp ディレクトリ メインクラス 引数...
+```
+
+終了コードは、一致なら0、不一致なら1、比較できなければ2です。自作JVMは入口だけなので、今は必ず「未実装」で不一致になります。`--subject java` を付けると、自作JVMの代わりに本物のJava 25をもう一度動かして、比較の仕組みを確かめられます。

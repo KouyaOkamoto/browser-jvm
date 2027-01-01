@@ -12,8 +12,8 @@ PRはすべて `phase-0` に出す。後のブランチは前のブランチの�
 
 | # | 内容 | ブランチ | 状態 |
 | --- | --- | --- | --- |
-| 1 | JDK、Node、npm依存の版の固定とCI | `claude/phase0-01-toolchain` | 作業中（CIの作成を含むため、Koyaさんの承認が必要） |
-| 2 | 本物のJava 25と自作JVMの比較コマンド | `claude/phase0-02-compare` | 未着手 |
+| 1 | JDK、Node、npm依存の版の固定とCI | `claude/phase0-01-toolchain` | PR #2。CIの作成を含むため、Koyaさんの承認待ち |
+| 2 | 本物のJava 25と自作JVMの比較コマンド | `claude/phase0-02-compare` | PR #3。レビュー待ち |
 | 3 | WasmGCの小さなエンコーダ、Chromeで動かす仕組み、実験A（型の共有） | `claude/phase0-03-exp-a` | 未着手 |
 | 4 | 実験B（JSPIでの切り替え） | `claude/phase0-04-exp-b` | 未着手 |
 | 5 | 実験C（1万モジュールの読み込み） | `claude/phase0-05-exp-c` | 未着手 |
@@ -36,10 +36,11 @@ PRはすべて `phase-0` に出す。後のブランチは前のブランチの�
 ## 終わったこと
 
 - 計画書の追加（PR #1、`main` にマージ済み）
+- 版の固定とCI（タスク1）、比較コマンド（タスク2）の実装
 
 ## 次の一手
 
-- タスク1のPRを出し、タスク2へ進む
+- タスク3へ進む
 
 ## 未解決の問題
 
