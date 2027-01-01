@@ -6,6 +6,7 @@ import { runExperiment, type Environment } from "../experiments/run.ts";
 const experiments: Record<string, object> = {
   a: {},
   b: { tasks: 100, switches: 20, depth: 5 },
+  c: { functions: 200, perModule: 10 },
 };
 
 for (const [name, params] of Object.entries(experiments)) {
