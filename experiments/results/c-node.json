@@ -1,0 +1,711 @@
+{
+  "experiment": "c",
+  "startedAt": "2027-01-01T17:16:43.578Z",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memoryGiB": 16
+  },
+  "runs": [
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 156.99814600000002,
+          "instantiateMs": 59.455205999999976,
+          "firstCallMs": 72.90886500000005,
+          "totalMs": 289.36221700000004,
+          "memoryMiB": 117.2734375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 144.77084499999998,
+          "instantiateMs": 63.07829400000003,
+          "firstCallMs": 73.150195,
+          "totalMs": 280.999334,
+          "memoryMiB": 113.84375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 149.356555,
+          "instantiateMs": 68.66749800000002,
+          "firstCallMs": 76.56969100000003,
+          "totalMs": 294.593744,
+          "memoryMiB": 112.7109375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 150.340165,
+          "instantiateMs": 64.12798800000002,
+          "firstCallMs": 83.93424400000004,
+          "totalMs": 298.40239700000006,
+          "memoryMiB": 113.98828125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 147.836533,
+          "instantiateMs": 67.84708999999998,
+          "firstCallMs": 73.64075700000001,
+          "totalMs": 289.32438,
+          "memoryMiB": 113.92578125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 81.288611,
+          "instantiateMs": 12.208562999999998,
+          "firstCallMs": 42.36719700000003,
+          "totalMs": 135.86437100000003,
+          "memoryMiB": 21.640625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 61.850042,
+          "instantiateMs": 11.457850000000008,
+          "firstCallMs": 42.278283000000016,
+          "totalMs": 115.58617500000003,
+          "memoryMiB": 25.05078125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 77.20167699999999,
+          "instantiateMs": 14.641908,
+          "firstCallMs": 43.82779100000005,
+          "totalMs": 135.67137600000004,
+          "memoryMiB": 22.07421875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 67.633682,
+          "instantiateMs": 12.65928599999998,
+          "firstCallMs": 47.685810000000004,
+          "totalMs": 127.97877799999998,
+          "memoryMiB": 25.1484375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 73.02339599999999,
+          "instantiateMs": 12.719589000000013,
+          "firstCallMs": 43.127297,
+          "totalMs": 128.870282,
+          "memoryMiB": 24.9453125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 10.164375000000007,
+          "instantiateMs": 4.9356089999999995,
+          "firstCallMs": 39.76356200000001,
+          "totalMs": 54.863546000000014,
+          "memoryMiB": 12.1953125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 9.817188999999985,
+          "instantiateMs": 5.400506000000007,
+          "firstCallMs": 42.711505999999986,
+          "totalMs": 57.92920099999998,
+          "memoryMiB": 14.671875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 11.022012000000018,
+          "instantiateMs": 7.90354099999999,
+          "firstCallMs": 48.67364499999999,
+          "totalMs": 67.599198,
+          "memoryMiB": 12.54296875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 9.804585000000003,
+          "instantiateMs": 4.878055999999987,
+          "firstCallMs": 40.729815,
+          "totalMs": 55.41245599999999,
+          "memoryMiB": 7.45703125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 9.983058999999997,
+          "instantiateMs": 5.060599999999994,
+          "firstCallMs": 40.399617000000006,
+          "totalMs": 55.443276,
+          "memoryMiB": 7.65625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.6281120000000158,
+          "instantiateMs": 5.212210999999996,
+          "firstCallMs": 40.088708,
+          "totalMs": 48.92903100000001,
+          "memoryMiB": 7.94140625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.4636930000000064,
+          "instantiateMs": 5.386233999999973,
+          "firstCallMs": 39.83041700000001,
+          "totalMs": 48.68034399999999,
+          "memoryMiB": 7.62109375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.6045059999999864,
+          "instantiateMs": 5.318491000000023,
+          "firstCallMs": 39.532872999999995,
+          "totalMs": 48.455870000000004,
+          "memoryMiB": 7.37109375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.954751000000016,
+          "instantiateMs": 5.25311099999999,
+          "firstCallMs": 39.531177000000014,
+          "totalMs": 48.73903900000002,
+          "memoryMiB": 8.15625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.6192529999999863,
+          "instantiateMs": 5.270481000000018,
+          "firstCallMs": 38.65753999999998,
+          "totalMs": 47.54727399999999,
+          "memoryMiB": 7.53125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.7729889999999955,
+          "instantiateMs": 3.923720000000003,
+          "firstCallMs": 38.14526099999998,
+          "totalMs": 44.841969999999975,
+          "memoryMiB": 8.4296875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.827656999999988,
+          "instantiateMs": 4.031399999999991,
+          "firstCallMs": 39.773427,
+          "totalMs": 46.63248399999998,
+          "memoryMiB": 8.23046875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.786034000000001,
+          "instantiateMs": 4.180916999999994,
+          "firstCallMs": 39.84762699999999,
+          "totalMs": 46.81457799999998,
+          "memoryMiB": 8.04296875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.6512769999999932,
+          "instantiateMs": 3.8610590000000116,
+          "firstCallMs": 38.299567999999965,
+          "totalMs": 44.81190399999997,
+          "memoryMiB": 8.36328125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Node 26.15.1 (V8 14.6.202.34-node.59)",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 3.17330800000002,
+          "instantiateMs": 3.7010640000000024,
+          "firstCallMs": 37.15530799999999,
+          "totalMs": 44.02968000000001,
+          "memoryMiB": 8.203125
+        }
+      }
+    }
+  ]
+}
