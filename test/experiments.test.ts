@@ -5,6 +5,7 @@ import { runExperiment, type Environment } from "../experiments/run.ts";
 /** 実験ごとの、CIで毎回動かす小さな設定。計測値は判定に使わない */
 const experiments: Record<string, object> = {
   a: {},
+  b: { tasks: 100, switches: 20, depth: 5 },
 };
 
 for (const [name, params] of Object.entries(experiments)) {

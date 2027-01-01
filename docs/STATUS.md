@@ -15,7 +15,7 @@ PRはすべて `phase-0` に出す。後のブランチは前のブランチの�
 | 1 | JDK、Node、npm依存の版の固定とCI | `claude/phase0-01-toolchain` | PR #2。CIの作成を含むため、Koyaさんの承認待ち |
 | 2 | 本物のJava 25と自作JVMの比較コマンド | `claude/phase0-02-compare` | PR #3。レビュー待ち |
 | 3 | WasmGCの小さなエンコーダ、Chromeで動かす仕組み、実験A（型の共有） | `claude/phase0-03-exp-a` | PR #4。レビュー待ち |
-| 4 | 実験B（JSPIでの切り替え） | `claude/phase0-04-exp-b` | 未着手 |
+| 4 | 実験B（JSPIでの切り替え） | `claude/phase0-04-exp-b` | PR #5。レビュー待ち |
 | 5 | 実験C（1万モジュールの読み込み） | `claude/phase0-05-exp-c` | 未着手 |
 | 6 | 実験D（`WeakRef`） | `claude/phase0-06-exp-d` | 未着手 |
 | 7 | ゲート0の報告と、`phase-0` から `main` へのPR | `phase-0` | 未着手 |
@@ -37,11 +37,12 @@ PRはすべて `phase-0` に出す。後のブランチは前のブランチの�
 
 - 計画書の追加（PR #1、`main` にマージ済み）
 - 版の固定とCI（タスク1）、比較コマンド（タスク2）の実装
-- 実験A：NodeとChromeで成り立った（タスク3）。結果は `experiments/README.md`
+- 実験A：NodeとChromeで成り立った（タスク3）
+- 実験B：NodeとChromeで成り立った（タスク4）。結果は `experiments/README.md`
 
 ## 次の一手
 
-- タスク4へ進む
+- タスク5へ進む
 
 ## 未解決の問題
 
