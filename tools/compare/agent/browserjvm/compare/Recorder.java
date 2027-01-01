@@ -1,7 +1,6 @@
 package browserjvm.compare;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.io.FileOutputStream;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassTransform;
 import java.lang.classfile.CodeBuilder;
@@ -13,27 +12,29 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.ProtectionDomain;
+import java.util.IdentityHashMap;
 import java.util.function.Consumer;
 
 /**
  * 捕捉されなかった例外をファイルに記録するエージェント。
  *
  * JVMが捕捉されなかった例外を渡す2つのメソッドの先頭に、記録の呼び出しを足す。
- * 例外ハンドラは設定しないので、プログラムから見える状態は変わらない。
+ * 例外ハンドラは設定しないので、利用者のハンドラの動きは変わらない。
+ * ただし、getMessageは素のjavaより1回多く呼ばれ、このクラス自身もリソースとして見える。
  * 起動はjavaコマンドに任せるので、mainの探し方やクラス初期化の順序も変わらない。
  */
 public final class Recorder {
-    private static final int MAX_DEPTH = 50;
-    private static Path path;
+    /** getCauseが新しい例外を作り続けるような場合に、記録を打ち切る数 */
+    private static final int MAX_THROWABLES = 10_000;
+    private static final byte[] FAILED = "\n{\"type\":\"recordFailed\"}\n".getBytes(StandardCharsets.US_ASCII);
+    // メモリが足りないときでも失敗を書き残せるように、先に開いておく
+    private static FileOutputStream file;
 
     private Recorder() {}
 
     public static void premain(String recordPath, Instrumentation instrumentation) throws Exception {
-        path = Path.of(recordPath);
+        file = new FileOutputStream(recordPath, true);
         ClassFileTransformer transformer = new ClassFileTransformer() {
             @Override
             public byte[] transform(ClassLoader loader, String name, Class<?> type, ProtectionDomain domain, byte[] bytes) {
@@ -86,34 +87,47 @@ public final class Recorder {
         if (new Throwable().getStackTrace().length == 2) record(Thread.currentThread(), thrown);
     }
 
+    /** 記録の失敗でプログラムの動きを変えず、失敗したことは必ず書き残す */
     private static synchronized void record(Thread thread, Throwable thrown) {
-        StringBuilder out = new StringBuilder("{\"type\":\"uncaught\",\"thread\":");
-        string(out, thread.getName());
-        out.append(",\"throwable\":");
-        chain(out, thrown, 0);
-        out.append("}\n");
         try {
-            Files.writeString(path, out, StandardCharsets.US_ASCII, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+            StringBuilder out = new StringBuilder("{\"type\":\"uncaught\",\"thread\":");
+            string(out, thread.getName());
+            out.append(",\"throwable\":");
+            chain(out, thrown, new IdentityHashMap<>());
+            out.append("}\n");
+            file.write(out.toString().getBytes(StandardCharsets.US_ASCII));
+        } catch (Throwable failure) {
+            try {
+                file.write(FAILED);
+            } catch (Throwable unwritable) {
+                // 記録がないまま正常に終わると、誤って一致と判定される
+                Runtime.getRuntime().halt(71);
+            }
         }
     }
 
-    /** 例外とその原因を順に並べる。循環していても止まるように、深さに上限を置く */
-    private static void chain(StringBuilder out, Throwable thrown, int depth) {
+    /** 例外とその原因を順に並べる。一度書いた例外には印を付け、その先はたどらない */
+    private static void chain(StringBuilder out, Throwable thrown, IdentityHashMap<Throwable, Boolean> seen) {
         out.append('[');
-        for (Throwable t = thrown; t != null && depth < MAX_DEPTH; t = t.getCause(), depth++) {
-            if (t != thrown) out.append(',');
+        String separator = "";
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            out.append(separator);
+            separator = ",";
             out.append("{\"class\":");
             string(out, t.getClass().getName());
             out.append(",\"message\":");
             string(out, t.getMessage());
+            if (seen.put(t, true) != null) {
+                out.append(",\"repeated\":true}");
+                break;
+            }
+            if (seen.size() > MAX_THROWABLES) throw new IllegalStateException("例外が多すぎる");
             Throwable[] suppressed = t.getSuppressed();
             if (suppressed.length > 0) {
                 out.append(",\"suppressed\":[");
                 for (int i = 0; i < suppressed.length; i++) {
                     if (i > 0) out.append(',');
-                    chain(out, suppressed[i], depth + 1);
+                    chain(out, suppressed[i], seen);
                 }
                 out.append(']');
             }

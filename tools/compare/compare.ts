@@ -25,6 +25,8 @@ export interface Throwable {
   message: string | null;
   /** addSuppressedで付けた例外。なければ省く */
   suppressed?: Throwable[][];
+  /** 同じ例外をすでに書いた印。なければ省く */
+  repeated?: true;
 }
 
 export interface Run {
@@ -159,6 +161,7 @@ export async function runTarget(target: Target, program: Program, timeoutMs = 30
     const unimplemented = records.find((r) => r.type === "unimplemented");
     if (timedOut) run.problem = `時間切れ (${timeoutMs}ミリ秒)`;
     else if (signal) run.problem = `シグナル${signal}で終了`;
+    else if (records.some((r) => r.type === "recordFailed")) run.problem = "捕捉されなかった例外の記録に失敗";
     else if (unimplemented) run.problem = `未実装: ${unimplemented.method}`;
     else if (target.requiresExitRecord) {
       if (!records.some((r) => r.type === "exit" && r.code === code)) {
@@ -212,6 +215,7 @@ function canonical({ thread, throwable }: Uncaught): string {
       class: t.class,
       message: t.message,
       ...(t.suppressed?.length ? { suppressed: t.suppressed.map(normalize) } : {}),
+      ...(t.repeated ? { repeated: true } : {}),
     }));
   return JSON.stringify({ thread, throwable: normalize(throwable) });
 }
