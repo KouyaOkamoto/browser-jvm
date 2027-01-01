@@ -67,6 +67,56 @@ test("クラス初期化の失敗と、別スレッドの例外も取り出せ�
   assert.equal(thread.exitCode, 0);
 });
 
+test("記録の仕組みが、プログラムから見える状態を変えない", async () => {
+  const handler = await runTarget(javaTarget, program("DefaultHandler"));
+  assert.equal(handler.stdout.toString(), "null\n");
+  const sameName = await runTarget(javaTarget, program("Recorder"));
+  assert.equal(sameName.stdout.toString(), "利用者のRecorder\n");
+});
+
+test("捕捉済みの例外を表示しただけなら、記録しない", async () => {
+  const run = await runTarget(javaTarget, program("PrintedException"));
+  assert.deepEqual([run.uncaught, run.exitCode], [[], 1]);
+});
+
+test("初期化失敗のメッセージに改行やCaused byが含まれても、原因を取り違えない", async () => {
+  const run = await runTarget(javaTarget, program("InitFailureMessage"));
+  assert.deepEqual(run.uncaught[0]?.throwable, [
+    { class: "java.lang.ExceptionInInitializerError", message: null },
+    { class: "java.lang.IllegalStateException", message: "1行目\nCaused by: java.lang.Error: 偽物" },
+  ]);
+});
+
+test("抑制された例外も比べる", async () => {
+  const run = await runTarget(javaTarget, program("Suppressed"));
+  assert.deepEqual(run.uncaught[0]?.throwable, [
+    {
+      class: "java.lang.RuntimeException",
+      message: "本体",
+      suppressed: [
+        [
+          { class: "java.lang.IllegalStateException", message: "抑制" },
+          { class: "java.lang.ArithmeticException", message: "原因" },
+        ],
+      ],
+    },
+  ]);
+});
+
+test("複数のスレッドが例外を投げる順番の違いは、不一致にしない", async () => {
+  const uncaught = (id: number) => ({
+    type: "uncaught",
+    thread: `worker-${id}`,
+    throwable: [{ class: "java.lang.RuntimeException", message: `worker ${id}` }],
+  });
+  const subject = (ids: number[]) => fake("", 0, [...ids.map(uncaught), exit(0)]);
+  const p = program("ManyUncaught");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6, 7]))).verdict, "match");
+  assert.equal((await compare(p, javaTarget, subject([7, 6, 5, 4, 3, 2, 1, 0]))).verdict, "match");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6]))).verdict, "mismatch");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6, 6]))).verdict, "mismatch");
+});
+
 test("同じJava 25同士なら、すべてのプログラムが一致する", async () => {
   for (const p of [
     program("Hello", "x"),
