@@ -103,6 +103,27 @@ test("抑制された例外も比べる", async () => {
   ]);
 });
 
+test("互いに参照する例外も、量を増やさずに記録する", async () => {
+  const run = await runTarget(javaTarget, program("CircularException"));
+  const e = { class: "java.lang.RuntimeException", message: "e" };
+  const suppressed = (message: string) => [
+    { class: "java.lang.RuntimeException", message },
+    { ...e, repeated: true },
+  ];
+  assert.deepEqual(run.uncaught[0]?.throwable, [{ ...e, suppressed: [suppressed("s0"), suppressed("s1")] }]);
+
+  const silent = await compare(program("CircularException"), javaTarget, fake("", 1, [exit(1)]));
+  assert.equal(silent.verdict, "mismatch");
+});
+
+test("例外を記録できなければ、一致にせず比較できないエラーにする。利用者のハンドラは呼ぶ", async () => {
+  const p = program("MessageThrows");
+  const run = await runTarget(javaTarget, p);
+  assert.equal(run.stdout.toString(), "handler MessageThrows$Broken\n");
+  assert.match(run.problem ?? "", /記録に失敗/);
+  await assert.rejects(compare(p, javaTarget, javaTarget), /記録に失敗/);
+});
+
 test("複数のスレッドが例外を投げる順番の違いは、不一致にしない", async () => {
   const uncaught = (id: number) => ({
     type: "uncaught",
