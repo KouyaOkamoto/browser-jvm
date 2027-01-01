@@ -10,6 +10,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "compare": "node tools/compare/cli.ts",
+    "experiment": "node experiments/run.ts",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
