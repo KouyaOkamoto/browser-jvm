@@ -7,6 +7,7 @@ const experiments: Record<string, object> = {
   a: {},
   b: { tasks: 100, switches: 20, depth: 5 },
   c: { functions: 200, perModule: 10 },
+  d: { objects: 100 },
 };
 
 for (const [name, params] of Object.entries(experiments)) {
