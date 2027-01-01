@@ -1,0 +1,45 @@
+{
+  "experiment": "d",
+  "startedAt": "2027-01-01T17:17:34.651Z",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memoryGiB": 16
+  },
+  "runs": [
+    {
+      "params": {
+        "objects": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "WeakRefから同じオブジェクトを取り出し、Wasmでフィールドを読める",
+            "pass": true
+          },
+          {
+            "name": "どこからも参照されなくなったオブジェクトは、GCで回収される",
+            "pass": true
+          },
+          {
+            "name": "Wasmのグローバル変数が参照する間は残り、外すと回収される",
+            "pass": true
+          },
+          {
+            "name": "FinalizationRegistryで、全オブジェクトの回収の通知を受け取れる",
+            "pass": true
+          },
+          {
+            "name": "WeakMapのキーに使える",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "objects": 10000,
+          "aliveAfterGc": 0
+        }
+      }
+    }
+  ]
+}
