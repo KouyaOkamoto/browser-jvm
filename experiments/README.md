@@ -9,7 +9,7 @@ npm run experiment -- a chrome   # 片方だけ
 
 生の結果は `results/実験名-環境.json` に上書きされます。1つでも不合格があると終了コードが1になります。CIでは設定を小さくして合否だけを確かめ、計測値は判定に使いません。
 
-FirefoxとSafariでの結果は未確認です。
+対象のブラウザはChromeだけです。FirefoxとSafariでは確認していません。
 
 ## 実験A：モジュール間での型の共有
 
