@@ -81,7 +81,7 @@ Duetは進行管理を担当し、実装はGitHubリポジトリにつないだC
 
 **ブラウザの前提**
 
-JSPIに対応するChrome 137、Firefox 153、Safari 27以降を対象にします（[対応表](https://caniuse.com/mdn-webassembly_jspi)）。開発中はChromeを基準にし、ゲートで3つとも確認します。
+JSPIに対応するChrome 137以降を対象にします（[対応表](https://caniuse.com/mdn-webassembly_jspi)）。開発中もゲートも、Chromeで確認します。
 
 **ライセンス**
 
@@ -166,7 +166,7 @@ Tomcatを外し、HTTPリクエストを`DispatcherServlet`へ直接渡す小さ
 - [ ] 同じjarが本物のJava 25と自作JVMの両方で起動し、同じ応答を返す
 - [ ] AOT処理を使わない通常の起動も成功する
 - [ ] 1時間の連続リクエストで、停止やメモリの増え続けがない
-- [ ] Chrome、Firefox、Safariで確認済み
+- [ ] Chromeで確認済み
 - [ ] ブラウザIDEなど外部から呼べるAPIと、最小の使用例がある
 
 ## リスクと逃げ道
