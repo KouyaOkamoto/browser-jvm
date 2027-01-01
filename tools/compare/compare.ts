@@ -3,7 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const root = new URL("../../", import.meta.url).pathname;
 const jdk = (tool: string) => join(root, ".toolchain/jdk/bin", tool);
@@ -17,7 +17,14 @@ export interface Program {
 export interface Uncaught {
   thread: string;
   /** 先頭が投げられた例外、以降はその原因 */
-  throwable: { class: string; message: string | null }[];
+  throwable: Throwable[];
+}
+
+export interface Throwable {
+  class: string;
+  message: string | null;
+  /** addSuppressedで付けた例外。なければ省く */
+  suppressed?: Throwable[][];
 }
 
 export interface Run {
@@ -49,6 +56,8 @@ export const javaTarget: Target = {
   command: (program, recordPath) => [
     jdk("java"),
     `-javaagent:${recorderJar()}=${recordPath}`,
+    // JVM自身のログが標準出力に混ざらないようにする
+    "-Xlog:disable",
     "-Duser.language=en",
     "-Dstdout.encoding=UTF-8",
     "-Dstderr.encoding=UTF-8",
@@ -91,14 +100,18 @@ export function compileJava(sources: string[], outDir: string): void {
 let cachedRecorderJar: string | undefined;
 function recorderJar(): string {
   if (cachedRecorderJar) return cachedRecorderJar;
-  const source = join(root, "tools/compare/Recorder.java");
+  const source = join(root, "tools/compare/agent/browserjvm/compare/Recorder.java");
   const hash = createHash("sha256").update(readFileSync(source)).digest("hex").slice(0, 16);
   const jar = join(root, "build", `recorder-${hash}.jar`);
   if (!existsSync(jar)) {
     mkdirSync(join(root, "build"), { recursive: true });
     const work = mkdtempSync(join(root, "build/recorder-"));
     compileJava([source], join(work, "classes"));
-    writeFileSync(join(work, "manifest"), "Premain-Class: Recorder\n");
+    // java.baseの中から呼べるように、ブートクラスローダーにも置く
+    writeFileSync(
+      join(work, "manifest"),
+      `Premain-Class: browserjvm.compare.Recorder\nBoot-Class-Path: ${basename(jar)}\nCan-Retransform-Classes: true\n`,
+    );
     execFileSync(jdk("jar"), ["cfm", join(work, "out.jar"), join(work, "manifest"), "-C", join(work, "classes"), "."], {
       env: childEnv(),
     });
@@ -151,10 +164,7 @@ export async function runTarget(target: Target, program: Program, timeoutMs = 30
       if (!records.some((r) => r.type === "exit" && r.code === code)) {
         run.problem = `内部エラーで終了 (終了コード${code})`;
       }
-    } else {
-      run.problem = launcherError(run);
-      if (code === 1 && run.uncaught.length === 0) run.uncaught = uncaughtBeforeMain(run.stderr);
-    }
+    } else run.problem = launcherError(run);
     return run;
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -171,25 +181,6 @@ function launcherError(run: Run): string | null {
   );
 }
 
-/**
- * メインクラスの初期化に失敗した例外は、ハンドラを通らずjavaコマンドが直接標準エラーに出す。
- * この場合だけ、printStackTraceの書式から読み取る。
- */
-function uncaughtBeforeMain(stderr: string): Uncaught[] {
-  const header = 'Exception in thread "main" ';
-  const start = stderr.lastIndexOf(header);
-  if (start < 0) return [];
-  const sections = stderr.slice(start + header.length).split(/^Caused by: /m);
-  const throwable = sections.map((section) => {
-    const description = section.split(/\n(?=\t(?:at |\.\.\. ))/)[0]!.replace(/\n$/, "");
-    const colon = description.indexOf(": ");
-    return colon < 0
-      ? { class: description, message: null }
-      : { class: description.slice(0, colon), message: description.slice(colon + 2) };
-  });
-  return [{ thread: "main", throwable }];
-}
-
 export async function compare(
   program: Program,
   reference: Target,
@@ -203,12 +194,26 @@ export async function compare(
   const differences: string[] = [];
   if (actual.problem) differences.push(actual.problem);
   if (!expected.stdout.equals(actual.stdout)) differences.push(describeStdout(expected.stdout, actual.stdout));
-  const [expectedUncaught, actualUncaught] = [expected, actual].map((run) => JSON.stringify(run.uncaught));
+  // 別々のスレッドの例外が記録される順番は決まっていないので、並べ替えてから比べる
+  const [expectedUncaught, actualUncaught] = [expected, actual].map((run) =>
+    `[${run.uncaught.map((uncaught) => canonical(uncaught)).sort()}]`,
+  );
   if (expectedUncaught !== actualUncaught) differences.push(`例外: 期待 ${expectedUncaught} / 実際 ${actualUncaught}`);
   if (expected.exitCode !== actual.exitCode) {
     differences.push(`終了コード: 期待 ${expected.exitCode} / 実際 ${actual.exitCode}`);
   }
   return { verdict: differences.length === 0 ? "match" : "mismatch", differences, reference: expected, subject: actual };
+}
+
+/** キーの順番に左右されない文字列にする */
+function canonical({ thread, throwable }: Uncaught): string {
+  const normalize = (chain: Throwable[]): object[] =>
+    chain.map((t) => ({
+      class: t.class,
+      message: t.message,
+      ...(t.suppressed?.length ? { suppressed: t.suppressed.map(normalize) } : {}),
+    }));
+  return JSON.stringify({ thread, throwable: normalize(throwable) });
 }
 
 function describeStdout(expected: Buffer, actual: Buffer): string {
