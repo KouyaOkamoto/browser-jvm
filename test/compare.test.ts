@@ -51,9 +51,14 @@ test("本物のJava 25の標準出力、例外、終了コードを取り出せ�
 
 test("クラス初期化の失敗と、別スレッドの例外も取り出せる", async () => {
   const init = await runTarget(javaTarget, program("InitFailure"));
-  assert.deepEqual(init.uncaught[0]?.throwable.map((t) => t.class), [
-    "java.lang.ExceptionInInitializerError",
-    "java.lang.NumberFormatException",
+  assert.deepEqual(init.uncaught, [
+    {
+      thread: "main",
+      throwable: [
+        { class: "java.lang.ExceptionInInitializerError", message: null },
+        { class: "java.lang.NumberFormatException", message: 'For input string: "x"' },
+      ],
+    },
   ]);
   assert.equal(init.exitCode, 1);
 
