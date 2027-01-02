@@ -61,6 +61,8 @@ test("getStackTraceとprintStackTraceが、行番号とモジュール名まで�
 
 test("クラスローダーが、初期化せずにクラスを見つける", async () => void (await assertMatches("Loaders")));
 
+test("見つからないクラスの例外と、大きな配列の途中からの書き込みが本物と一致する", async () => void (await assertMatches("MissingClasses")));
+
 test("捕捉されなかった例外の表示が、原因と抑制された例外を含めて本物と一致する", async () => void (await assertMatches("UncaughtChain")));
 
 test("利用者が登録した、捕捉されなかった例外のハンドラを呼ぶ", async () => void (await assertMatches("UncaughtHandler")));
