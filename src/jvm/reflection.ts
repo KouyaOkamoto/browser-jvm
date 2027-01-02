@@ -124,13 +124,16 @@ export function reflectionNatives(vm: NativeAccess): Natives {
       return signature === undefined ? null : yield* vm.newString(signature);
     },
     "java/lang/Class.forName0(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;": function* (
-      name: Reference, initialize: number,
+      name: Reference, initialize: number, loader: Reference,
     ): Task<JavaObject> {
+      if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
       if (name === null) return yield* vm.throwNew("java/lang/NullPointerException", null);
       const text = vm.text(name)!;
       const className = text.replaceAll(".", "/");
       // intなどの型の名前では探せない
-      if (text.includes("/") || !vm.hasClass(className)) {
+      const element = className.replace(/^\[+L(.*);$/, "$1");
+      const isHidden = loader === null && !vm.isBase(element) && !/^\[+[A-Z]$/.test(className);
+      if (text.includes("/") || !vm.hasClass(className) || isHidden) {
         // 配列なら、見つからないのは要素のクラス。型の記述子を渡すと、本物は区切りを/にしたメッセージを出す
         const missing = /^\[+L([^;]+);$/.exec(text)?.[1] ?? (/^L.*;$/.test(text) ? className : text);
         return yield* vm.throwNew("java/lang/ClassNotFoundException", missing);

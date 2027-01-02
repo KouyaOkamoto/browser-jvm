@@ -6,24 +6,18 @@ import type { JavaFunction, JavaObject } from "./heap.ts";
 
 export type Reference = JavaObject | null;
 
-/** タスクから呼べるメソッドの形。引数はすべて参照で、thisを含む */
-export const SIGNATURES = [
-  { params: 0, returns: false },
-  { params: 1, returns: false },
-  { params: 2, returns: false },
-  { params: 3, returns: false },
-  { params: 1, returns: true },
-  { params: 2, returns: true },
-] as const;
+/** タスクから呼べるメソッドの形。1文字が1つの型で、aは参照、iはint、Vは戻り値なし。引数はthisを含む */
+export const SIGNATURES = ["V", "aV", "aaV", "aaaV", "aa", "aaa", "iii"] as const;
+type Result = "a" | "i" | "V";
 
 export interface Call {
   method: JavaFunction;
   signature: number;
-  args: Reference[];
+  args: (Reference | number)[];
 }
 
 /** yieldの結果は、呼んだメソッドの戻り値。Javaの例外はThrownとして投げられる */
-export type Task<T> = Generator<Call, T, Reference>;
+export type Task<T> = Generator<Call, T, any>;
 
 /** タスクの中で扱う、Javaの例外 */
 export class Thrown extends Error {
@@ -35,9 +29,10 @@ export class Thrown extends Error {
   }
 }
 
-export function call(method: JavaFunction, returns: boolean, ...args: Reference[]): Call {
-  const signature = SIGNATURES.findIndex((s) => s.params === args.length && s.returns === returns);
-  if (signature < 0) throw new Error(`タスクから呼べない形のメソッド (引数${args.length}個)`);
+export function call(method: JavaFunction, result: Result, ...args: (Reference | number)[]): Call {
+  const shape = args.map((arg) => (typeof arg === "number" ? "i" : "a")).join("") + result;
+  const signature = (SIGNATURES as readonly string[]).indexOf(shape);
+  if (signature < 0) throw new Error(`タスクから呼べない形のメソッド (${shape})`);
   return { method, signature, args };
 }
 
@@ -45,7 +40,7 @@ export function call(method: JavaFunction, returns: boolean, ...args: Reference[
 export class Running {
   readonly generator: Task<unknown>;
   call: Call | undefined;
-  given: Reference = null;
+  given: unknown = null;
   failure: Thrown | undefined;
   result: unknown;
 
@@ -78,7 +73,9 @@ export const taskImports = (throwObject: (object: JavaObject) => never) => ({
   },
   callee: (task: Running) => task.call!.method,
   argument: (task: Running, index: number) => task.call!.args[index],
-  give: (task: Running, value: Reference) => void (task.given = value),
+  intArgument: (task: Running, index: number) => task.call!.args[index],
+  giveInt: (task: Running, value: number) => void (task.given = value),
+  give: (task: Running, value: unknown) => void (task.given = value),
   fail: (task: Running, object: JavaObject) => void (task.failure = new Thrown(object)),
   // 数値の結果は、型ごとの関数で受け取る
   result: (task: Running) => (typeof task.result === "object" ? task.result : null),

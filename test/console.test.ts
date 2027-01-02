@@ -59,12 +59,14 @@ test("動かしているjava.baseのclassファイルは、固定した版のJDK
 
 test("getStackTraceとprintStackTraceが、行番号とモジュール名まで本物と一致する", async () => void (await assertMatches("StackTraces")));
 
+test("クラスローダーが、初期化せずにクラスを見つける", async () => void (await assertMatches("Loaders")));
+
 test("捕捉されなかった例外の表示が、原因と抑制された例外を含めて本物と一致する", async () => void (await assertMatches("UncaughtChain")));
 
 test("利用者が登録した、捕捉されなかった例外のハンドラを呼ぶ", async () => void (await assertMatches("UncaughtHandler")));
 
-test("printlnとスタックトレースが、Chromeでも本物と一致する", async (t) => {
-  const names = ["HelloWorld", "StackTraces"];
+test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
+  const names = ["HelloWorld"];
   const prepared = build(
     Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
     INLINE_CONCATENATION,

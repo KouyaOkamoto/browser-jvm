@@ -32,7 +32,12 @@ export async function executeAll(
     let end = "return";
     try {
       const natives = createNatives((text) => void (stdout += text));
-      await new Jvm({ findClass: (className) => classes[className], findBaseClass, baseClassCache, natives, alwaysDispatch }).runMain(name);
+      const decoder = new TextDecoder();
+      const write = (descriptor: number, bytes: Uint8Array) => {
+        if (descriptor === 1) stdout += decoder.decode(bytes, { stream: true });
+      };
+      const findClass: FindClass = (className) => classes[className];
+      await new Jvm({ findClass, findBaseClass, baseClassCache, natives, alwaysDispatch, write }).runMain(name);
     } catch (error) {
       // 自作JVM自身の失敗は、Javaの例外とは違う文字列になるので、必ず不一致になる
       end = error instanceof JavaThrowable ? error.message : `自作JVMの失敗: ${error}`;

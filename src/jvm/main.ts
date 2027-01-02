@@ -97,8 +97,6 @@ try {
     thread: "main",
     throwable: error.chain,
   });
-  flush();
-  console.error([`Exception in thread "main" ${error.message}`, ...error.trace.map((line) => `\tat ${line}`)].join("\n"));
   exitCode = 1;
 }
 flush();

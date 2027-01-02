@@ -63,7 +63,7 @@ public class StackTraces {
 
         Class<?>[] types = {StackTraces.class, StackTraces[].class, int[].class, int.class, String.class};
         for (Class<?> type : types) {
-            System.out.println(type + " " + type.getModule() + " " + type.getPackageName() + " "
+            System.out.println(type + " " + type.getModule().isNamed() + type.getModule().getName() + " " + type.getPackageName() + " "
                 + (type.getClassLoader() == ClassLoader.getSystemClassLoader()) + " " + (type.getClassLoader() == null));
         }
         System.out.println(ClassLoader.getSystemClassLoader().getName() + " " + ClassLoader.getSystemClassLoader().getParent().getName());
