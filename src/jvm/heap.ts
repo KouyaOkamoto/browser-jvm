@@ -63,6 +63,8 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
     step: m.importFunc("task", "step", m.func([t.externref], [t.i32])),
     callee: m.importFunc("task", "callee", m.func([t.externref], [t.funcref])),
     argument: m.importFunc("task", "argument", m.func([t.externref, t.i32], [nullableObject])),
+    intArgument: m.importFunc("task", "intArgument", m.func([t.externref, t.i32], [t.i32])),
+    giveInt: m.importFunc("task", "giveInt", m.func([t.externref, t.i32], [])),
     give: m.importFunc("task", "give", m.func([t.externref, nullableObject], [])),
     fail: m.importFunc("task", "fail", m.func([t.externref, nullableObject], [])),
     result: m.importFunc("task", "result", m.func([t.externref], [nullableObject])),
@@ -127,7 +129,9 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
 
   // タスクが頼んだ呼び出しを、1つずつ行う。JavaScriptは呼び出しの合間にだけ動くので、どのメソッドの途中でも中断できる
   const [task, stackBefore] = [0, 1];
-  const argument = (index: number) => [...op.localGet(task), ...op.i32Const(index), ...op.call(imported.argument)];
+  const argument = (index: number, kind: string) => [
+    ...op.localGet(task), ...op.i32Const(index), ...op.call(kind === "i" ? imported.intArgument : imported.argument),
+  ];
   define(
     "run", [t.externref], [nullableObject],
     [
@@ -142,18 +146,22 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
       ...op.tryTable(thrown, 0),
       ...SIGNATURES.map(() => op.blockStart).flat(),
       ...op.localGet(2), ...op.i32Const(1), ...op.i32Sub, ...op.brTable(SIGNATURES.map((_, i) => i), 0),
-      ...SIGNATURES.flatMap(({ params, returns }, i) => {
-        const type = m.func(Array.from({ length: params }, () => nullableObject), returns ? [nullableObject] : []);
+      ...SIGNATURES.flatMap((signature, i) => {
+        const [params, result] = [[...signature.slice(0, -1)], signature.at(-1)];
+        const typeFor = (kind: string) => (kind === "i" ? t.i32 : nullableObject);
+        const type = m.func(params.map(typeFor), result === "V" ? [] : [typeFor(result!)]);
         const call = [
-          ...Array.from({ length: params }, (_, k) => argument(k)).flat(),
+          ...params.flatMap((kind, k) => argument(k, kind)),
           ...op.localGet(task), ...op.call(imported.callee), ...op.refCast(type), ...op.callRef(type),
         ];
+        const local = result === "i" ? 4 : 3;
         return [
           ...op.end,
-          ...(returns
-            ? [...call, ...op.localSet(3), ...op.localGet(task), ...op.localGet(3)]
-            : [...call, ...op.localGet(task), ...op.refNull(OBJECT)]),
-          ...op.call(imported.give),
+          ...call,
+          ...(result === "V"
+            ? [...op.localGet(task), ...op.refNull(OBJECT)]
+            : [...op.localSet(local), ...op.localGet(task), ...op.localGet(local)]),
+          ...op.call(result === "i" ? imported.giveInt : imported.give),
           // 残りのblock、try_table、例外を受け取るblockの外のloopへ戻る
           ...op.br(SIGNATURES.length - 1 - i + 2),
         ];
@@ -168,7 +176,7 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
       ...op.end,
       ...op.unreachable,
     ],
-    [t.i32, t.i32, nullableObject],
+    [t.i32, t.i32, nullableObject, t.i32],
   );
   let heap: Heap;
   const e = new WebAssembly.Instance(new WebAssembly.Module(m.build()), {

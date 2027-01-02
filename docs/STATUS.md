@@ -20,8 +20,8 @@ PRはすべて `phase-2` に出す。後のブランチは前のブランチの�
 | 1 | タスクの分け方と、オブジェクトの表現の決定（[ADR 0004](adr/0004-object-model.md)） | PR #17。マージ済み |
 | 2 | オブジェクト、フィールド、配列、継承、インターフェース、キャスト、クラスの初期化 | PR #18。既存テストの期待値を変えるので、レビューとKoyaさんの承認待ち |
 | 3 | 例外の送出と捕捉、JVMが投げる例外のメッセージ、スタックトレース（[ADR 0005](adr/0005-exceptions.md)）。文字列の定数と `Class` オブジェクトの基本も、例外に必要なので一緒に作った | PR #19。既存テストの期待値を変えるので、レビューとKoyaさんの承認待ち |
-| 4 | `java.base` の起動（`System.initPhase1`）、`Class` の情報、`Unsafe`、未実装nativeの一覧の自動出力（[ADR 0006](adr/0006-boot-and-unsafe.md)）。`String`、`HashMap`、`ArrayList`、`BigDecimal` が本物と一致する | PRのレビュー待ち。PR #18と#19の上に積んでいる |
-| 5 | `System.out.println` での日本語の出力のテスト、`getStackTrace()` と `printStackTrace()`、クラスローダー | 未着手。`println` は手元では動いている |
+| 4 | `java.base` の起動（`System.initPhase1`）、`Class` の情報、`Unsafe`、未実装nativeの一覧の自動出力（[ADR 0006](adr/0006-boot-and-unsafe.md)）。`String`、`HashMap`、`ArrayList`、`BigDecimal` が本物と一致する | PR #21。レビュー待ち。#18と#19の上に積んでいる |
+| 5 | `java.base` の起動を最後まで進める（モジュールとクラスローダー）。`System.out.println` での日本語の出力、`getStackTrace()` と `printStackTrace()`、捕捉されなかった例外の表示 | PRのレビュー待ち。#21の上に積んでいる |
 | 6 | 4つの完了条件のテスト（NodeとChrome）、標準ライブラリの配布サイズの計測 | 未着手 |
 | 7 | `phase-2` から `main` へのPRと、ゲート2の報告 | 未着手 |
 
@@ -45,18 +45,22 @@ PRはすべて `phase-2` に出す。後のブランチは前のブランチの�
 
 ## 次の一手
 
-- タスク5へ進む。
+- タスク6へ進む。
 - フェーズ1の「未実装で落ちる」ことを確かめるテストは、機能ができると期待値が変わる。その変更を含むPRは、Koyaさんの承認を待つ。
 
 ## 未解決の問題
 
 - `invokedynamic`（ラムダ、ふつうの文字列の連結など）、メソッドハンドル、`VarHandle` の呼び出しはフェーズ3で作る。その命令まで進むと「未実装」で落ちる。`Arrays.sort(int[])` と `AtomicReference.compareAndSet` も、中で使っているので落ちる。テストの文字列の連結は、`javac` の `-XDstringConcat=inline` で使わない形にしている。
 - プログラムの引数は「未実装」で落ちる。
-- 未実装のnativeの一覧は `npm run natives` で出る。今は700個のうち571個が未実装。プログラムが読み込んだクラスの分だけなら、`src/jvm/main.ts` に `--missing-natives` を付ける。
+- 未実装のnativeの一覧は `npm run natives` で出る。プログラムが読み込んだクラスの分だけなら、`src/jvm/main.ts` に `--missing-natives` を付ける。
 - `notify` と `notifyAll` は、ロックを持っているかを確かめない。弱い参照は消えない（[ADR 0006](adr/0006-boot-and-unsafe.md)）。
 - `synchronized` は、スレッドが1つなので `null` の確認だけをしている。ロックの取り合いはフェーズ4で作る。
-- クラスローダーは、アプリのクラスでも `null` になる。メソッドとコンストラクタのリフレクションは未実装。
-- Javaの `getStackTrace()` と `printStackTrace()` は、まだ動かない。捕捉されなかった例外のスタックトレースは、自作JVMが直接書き出している。本物と比べているのは、投げられた例外の部分だけで、「Caused by」以降は出していない。
+- 利用者が作ったクラスローダーで、クラスを定義することはできない（`ClassLoader.defineClass` が未実装）。アプリのクラスは、JVMが直接探す。メソッドとコンストラクタのリフレクションは未実装。
+- ファイルシステムがないので、`java.base` 以外のモジュールのパッケージ（`java.sql` など）のクラスを `Class.forName` や `loadClass` で探すと「未実装」で落ちる。それ以外の見つからないクラスは、スタックトレースまで本物と一致する。
+- `Math.exp`、`sin`、`pow` などは、最後の桁が本物と違うことがある。本物はJVM内蔵の計算を使い、自作JVMは `java.base` の `StrictMath` と同じコードを動かすため。Javaの仕様が許す誤差の範囲で、`StrictMath` の結果は一致する（PR #21のレビューで見つかった）。
+- `String.format` と `printf`、`replaceAll` の多く、`enum` の `valueOf`、`EnumMap` は、リフレクションやラムダを使うので「未実装」で落ちる。
+- シャットダウンフックと `System.exit` は「未実装」で落ちる。
+- 起動に約1.5秒かかる（Node、手元）。ほとんどは、約600個のクラスをWasmに変換して作る時間。プログラムを1つ動かすたびに起動するので、ランダムテスト1,000個は約4分かかる。
 - 存在しないメソッドやクラスを使ったときは、`NoSuchMethodError` などではなく「未実装」になる。
 - オブジェクトやメソッド呼び出しの速さは測っていない。インターフェースの呼び出しは、1か所に多くのクラスが来ると遅い。
 - ループの戻りとメソッド入口の切り替え地点は、スレッドを入れるフェーズ4で足す。`main` はすでにJSPIのスタックで動いている。

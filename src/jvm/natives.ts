@@ -4,6 +4,7 @@ import type { ClassFile, Field } from "../classfile/parser.ts";
 import { INTRINSICS } from "../translate/class.ts";
 import { elementOf } from "../translate/types.ts";
 import type { JavaObject } from "./heap.ts";
+import { loaderNatives } from "./loaders.ts";
 import { reflectionNatives } from "./reflection.ts";
 import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
@@ -20,6 +21,14 @@ export interface FieldAccessor {
   descriptor: string;
   get(object: Reference): unknown;
   set(object: Reference, value: unknown): void;
+}
+
+export interface StackFrame {
+  className: string;
+  methodName: string;
+  fileName?: string;
+  /** 分からなければundefined */
+  line?: number | "native";
 }
 
 /** nativeメソッドから使うJVMの機能 */
@@ -55,6 +64,8 @@ export interface NativeAccess {
   identityHash(object: JavaObject): number;
   cloneObject(object: JavaObject): JavaObject;
   initialize(className: string): Task<void>;
+  /** オブジェクトのメソッドを呼ぶ。上書きされていれば、上書きしたほうが動く */
+  invoke(object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference>;
   isInitialized(className: string): boolean;
   /** 配列とintなどの型ならundefined */
   classFile(className: string): ClassFile | undefined;
@@ -67,12 +78,22 @@ export interface NativeAccess {
   currentThread(): JavaObject;
   /** java.baseの起動が終わったか */
   isBooted(): boolean;
+  /** java.baseを表すModuleができたことを伝える */
+  defineBaseModule(module: JavaObject): void;
+  /** アプリのクラスのクラスローダー。起動が終わるまではnull */
+  appLoader(): Reference;
+  /** モジュールを定義したときに渡された版 */
+  readonly moduleVersions: Map<JavaObject, Reference>;
+  /** java.baseのクラスか。読み込んでいないクラスにも使える */
+  isBase(className: string): boolean;
   properties: Readonly<Record<string, string>>;
   write(descriptor: number, bytes: Uint8Array): void;
   /** まだ対応していない使い方を、メソッド名つきのエラーにする */
   unimplemented(className: string, method: string, reason: string): never;
   /** 例外オブジェクトに、今のスタックトレースを覚えさせる */
   fillInStackTrace(throwable: JavaObject): void;
+  /** fillInStackTraceが覚えたスタックトレース。引数はThrowable.backtrace */
+  framesOf(backtrace: JavaObject): StackFrame[];
   describeNull(throwable: JavaObject): string | undefined;
 }
 
@@ -131,6 +152,7 @@ export function baseNatives(vm: NativeAccess): Natives {
     ...unsafeNatives(vm),
     ...systemNatives(vm),
     ...reflectionNatives(vm),
+    ...loaderNatives(vm),
     "java/lang/Object.getClass()Ljava/lang/Class;": (object: JavaObject) => vm.mirrorOf(vm.classNameOf(object)),
     "java/lang/Object.hashCode()I": (object: JavaObject) => vm.identityHash(object),
     "java/lang/Object.clone()Ljava/lang/Object;": (object: JavaObject) => {
@@ -139,7 +161,6 @@ export function baseNatives(vm: NativeAccess): Natives {
       return vm.cloneObject(object);
     },
     "java/lang/String.intern()Ljava/lang/String;": (string: JavaObject) => vm.intern(vm.text(string)!, string),
-    "java/lang/ClassLoader.registerNatives()V": () => {},
     "java/lang/System.registerNatives()V": () => {},
     "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V": arrayCopy,
     "java/lang/reflect/Array.newArray(Ljava/lang/Class;I)Ljava/lang/Object;": (component: Reference, length: number) => {
@@ -148,6 +169,28 @@ export function baseNatives(vm: NativeAccess): Natives {
       const name = vm.mirroredName(component);
       const primitive = Object.keys(PRIMITIVES).find((key) => PRIMITIVES[key] === name);
       return vm.newArray(primitive ? `[${primitive}` : name.startsWith("[") ? `[${name}` : `[L${name};`, length);
+    },
+    "java/lang/StackTraceElement.initStackTraceElements([Ljava/lang/StackTraceElement;Ljava/lang/Object;I)V": function* (
+      elements: JavaObject, backtrace: JavaObject, depth: number,
+    ): Task<void> {
+      const ELEMENT = "java/lang/StackTraceElement";
+      const STRING = "Ljava/lang/String;";
+      for (const [i, frame] of vm.framesOf(backtrace).slice(0, depth).entries()) {
+        const element = vm.arrayItem(elements, i)!;
+        const set = (name: string, descriptor: string, value: unknown) => vm.setField(element, ELEMENT, name, descriptor, value);
+        const mirror = vm.mirrorOf(frame.className);
+        const module = vm.getField(mirror, "java/lang/Class", "module", "Ljava/lang/Module;") as JavaObject;
+        const loader = vm.getField(mirror, "java/lang/Class", "classLoader", "Ljava/lang/ClassLoader;") as Reference;
+        set("declaringClassObject", "Ljava/lang/Class;", mirror);
+        set("declaringClass", STRING, vm.intern(external(frame.className)));
+        set("methodName", STRING, vm.intern(frame.methodName));
+        if (frame.fileName !== undefined) set("fileName", STRING, vm.intern(frame.fileName));
+        // 負の数は、本物が決めている「nativeメソッド」と「分からない」の印
+        set("lineNumber", "I", frame.line === "native" ? -2 : (frame.line ?? -1));
+        if (loader) set("classLoaderName", STRING, vm.getField(loader, "java/lang/ClassLoader", "name", STRING));
+        set("moduleName", STRING, vm.getField(module, "java/lang/Module", "name", STRING));
+        set("moduleVersion", STRING, vm.moduleVersions.get(module) ?? null);
+      }
     },
     "java/lang/Throwable.fillInStackTrace(I)Ljava/lang/Throwable;": (throwable: JavaObject) => {
       vm.fillInStackTrace(throwable);
@@ -160,8 +203,10 @@ export function baseNatives(vm: NativeAccess): Natives {
   };
 }
 
-/** 実装はあるが、使い方によっては「未実装」で落ちるもの */
+/** 実装はあるが、使い方によっては「未実装」で落ちたり、本物と違ったりするもの */
 export const PARTIAL_NATIVES: Record<string, string> = {
+  "java/lang/Object.notify()V": "ロックを持たずに呼んでも、例外にならない",
+  "java/lang/Object.notifyAll()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドだけ。動かさずに止めておく",
   "java/lang/invoke/MethodHandleNatives.resolve(Ljava/lang/invoke/MemberName;Ljava/lang/Class;IZ)Ljava/lang/invoke/MemberName;": "フィールドだけ",
 };

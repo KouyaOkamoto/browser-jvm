@@ -124,16 +124,26 @@ export function reflectionNatives(vm: NativeAccess): Natives {
       return signature === undefined ? null : yield* vm.newString(signature);
     },
     "java/lang/Class.forName0(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;": function* (
-      name: Reference, initialize: number,
+      name: Reference, initialize: number, loader: Reference,
     ): Task<JavaObject> {
+      if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
       if (name === null) return yield* vm.throwNew("java/lang/NullPointerException", null);
       const text = vm.text(name)!;
       const className = text.replaceAll(".", "/");
-      // intなどの型の名前では探せない
-      if (text.includes("/") || !vm.hasClass(className)) {
-        // 配列なら、見つからないのは要素のクラス。型の記述子を渡すと、本物は区切りを/にしたメッセージを出す
-        const missing = /^\[+L([^;]+);$/.exec(text)?.[1] ?? (/^L.*;$/.test(text) ? className : text);
-        return yield* vm.throwNew("java/lang/ClassNotFoundException", missing);
+      // 配列なら、クラスローダーに探させるのは要素のクラス
+      const element = /^\[+L([^;]+);$/.exec(text)?.[1] ?? text;
+      const isPrimitiveArray = /^\[+[BCDFIJSZ]$/.test(text);
+      // 名前として使えない形なら、本物もクラスローダーに聞かずに例外を投げる
+      const isName = element !== "" && !/[/;[]|^\.|\.\./.test(element);
+      const isFound = (isName || isPrimitiveArray) && vm.hasClass(className);
+      const isVisible = loader !== null || isPrimitiveArray || vm.isBase(element.replaceAll(".", "/"));
+      if (!isFound || !isVisible) {
+        // アプリのクラスローダーなら、loadClassに探させる。見つからないので、中で例外が投げられる
+        if (loader !== null && isName) {
+          yield* vm.invoke(loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", yield* vm.newString(element));
+        }
+        // JVMが自分で投げるときのメッセージは、本物でも内部の形の名前になる
+        return yield* vm.throwNew("java/lang/ClassNotFoundException", className);
       }
       if (initialize) yield* vm.initialize(className);
       return vm.mirrorOf(className);

@@ -34,7 +34,7 @@ import { elementOf } from "../translate/types.ts";
 import { createHeap, type ClassInfo, type JavaFunction, type JavaObject } from "./heap.ts";
 import { baseNatives, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
 import { call, Running, Thrown, type Reference, type Task } from "./tasks.ts";
-import { captureFrames, describeFrame, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
+import { captureFrames, describeFrame, lineOf, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
 
 export type { NativeAccess, Natives };
 
@@ -80,14 +80,11 @@ export interface ThrowableDescription {
 export class JavaThrowable extends Error {
   /** 先頭が投げられた例外、以降はその原因 */
   readonly chain: ThrowableDescription[];
-  /** 投げられた例外のスタックトレース。printStackTraceと同じ形の行 */
-  readonly trace: string[];
 
-  constructor(chain: ThrowableDescription[], trace: string[]) {
+  constructor(chain: ThrowableDescription[]) {
     const { class: className, message } = chain[0]!;
     super(message === null ? className : `${className}: ${message}`);
     this.chain = chain;
-    this.trace = trace;
   }
 }
 
@@ -177,6 +174,9 @@ export class Jvm {
   readonly #cloners = new Map<string, JavaFunction>();
   #mainThread: JavaObject | undefined;
   #isBooted = false;
+  /** java.baseを表すModuleと、アプリのクラスのクラスローダー。起動の途中でできる */
+  #baseModule: Reference = null;
+  #appLoader: Reference = null;
   /** 次のハッシュ値を作る種 */
   #hashSeed = 0x2545f491;
   /** 作っている途中の多次元配列の長さ */
@@ -205,7 +205,7 @@ export class Jvm {
           function* (this: Jvm): Task<void> {
             yield* this.#boot();
             yield* this.#initialize(loaded);
-            yield call(main, false, ...(descriptor === "()V" ? [] : [this.#newArray("[Ljava/lang/String;", 0)]));
+            yield call(main, "V", ...(descriptor === "()V" ? [] : [this.#newArray("[Ljava/lang/String;", 0)]));
           }.call(this),
         ),
       );
@@ -225,13 +225,43 @@ export class Jvm {
     // コンストラクタの中でもThread.currentThreadが使われるので、先に登録する
     const threads = this.#link(THREAD, "<init>").exports;
     this.#mainThread = (threads[ALLOCATE] as JavaFunction)() as JavaObject;
-    yield call(threads["<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V"] as JavaFunction, false, this.#mainThread, group, mainName);
+    yield call(threads["<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V"] as JavaFunction, "V", this.#mainThread, group, mainName);
     const RUNNABLE = 5; // JVM TIの定義 (ALIVE + RUNNABLE)
     const holder = this.#field(THREAD, "holder", "Ljava/lang/Thread$FieldHolder;").get(this.#mainThread) as JavaObject;
     this.#field("java/lang/Thread$FieldHolder", "threadStatus", "I").set(holder, RUNNABLE);
     yield* this.#initialize(this.#link("java/lang/ref/Finalizer", "<clinit>"));
-    yield call(this.#link("java/lang/System", "initPhase1").exports["initPhase1()V"] as JavaFunction, false);
+    yield call(this.#link("java/lang/System", "initPhase1").exports["initPhase1()V"] as JavaFunction, "V");
+    const failure = yield call(this.#link("java/lang/System", "initPhase2").exports["initPhase2(ZZ)I"] as JavaFunction, "i", 1, 1);
+    if (failure !== 0) throw new Error("モジュールの準備に失敗した");
+    yield call(this.#link("java/lang/System", "initPhase3").exports["initPhase3()V"] as JavaFunction, "V");
+    const loader = this.#field("jdk/internal/loader/ClassLoaders", "APP_LOADER", "Ljdk/internal/loader/ClassLoaders$AppClassLoader;").get(null);
+    this.#appLoader = loader as JavaObject;
+    this.#placeMirrors();
     this.#isBooted = true;
+  }
+
+  /** 登録されたシャットダウンフックを動かす。利用者のフックはスレッドなので、あれば「未実装」で落ちる */
+  *#shutdown(): Task<void> {
+    const loaded = this.#link("java/lang/Shutdown", "shutdown");
+    yield* this.#initialize(loaded);
+    yield call(loaded.exports["shutdown()V"] as JavaFunction, "V");
+  }
+
+  /** Classのオブジェクトに、モジュールとクラスローダーを入れる。まだ起動の途中なら、できたときに入れ直す */
+  #placeMirror(mirror: JavaObject, name: string): void {
+    // 配列は要素の型と同じ所に入る。intなどの型はjava.baseに入る
+    const element = name.startsWith("[") ? /^\[+L(.*);$/.exec(name)?.[1] : name;
+    const isApplication = element !== undefined && this.#files.get(element)?.isBase === false;
+    const loader = isApplication ? this.#appLoader : null;
+    const module = isApplication
+      ? loader && this.#field("java/lang/ClassLoader", "unnamedModule", "Ljava/lang/Module;").get(loader)
+      : this.#baseModule;
+    this.#field(CLASS, "classLoader", "Ljava/lang/ClassLoader;").set(mirror, loader);
+    this.#field(CLASS, "module", "Ljava/lang/Module;").set(mirror, module);
+  }
+
+  #placeMirrors(): void {
+    for (const [loaded, mirror] of this.#mirrors) this.#placeMirror(mirror, loaded.name);
   }
 
   /** これまでに読み込んだクラスが宣言する、まだ実装していないnativeメソッド */
@@ -262,9 +292,14 @@ export class Jvm {
   *#reportUncaught(task: Task<void>): Task<void> {
     try {
       yield* task;
+      yield* this.#shutdown();
     } catch (error) {
       if (!(error instanceof Thrown)) throw error;
-      const trace = this.#describeFrames(this.#framesOf(error.object));
+      if (!this.#isBooted) {
+        const trace = this.#describeFrames(this.#framesOf(error.object));
+        const message = this.#text(this.#field(THROWABLE, "detailMessage", "Ljava/lang/String;").get(error.object) as Reference);
+        throw new Error([`起動に失敗した: ${this.#classOf(error.object).name}: ${message}`, ...trace].join("\n\tat "));
+      }
       let chain: ThrowableDescription[];
       try {
         chain = yield* this.#describe(error.object, new Set());
@@ -272,7 +307,15 @@ export class Jvm {
         // Errorにしておかないと、Wasmの例外のまま外に出て、原因が分からなくなる
         throw second instanceof Thrown ? new Error(`例外を記録している間に、別の例外${this.#classOf(second.object).name}が起きた`) : second;
       }
-      throw new JavaThrowable(chain, trace);
+      // 標準エラー出力への表示も、利用者のハンドラの呼び出しも、java.baseが行う
+      try {
+        yield this.#virtualCall(this.#mainThread!, "dispatchUncaughtException", "(Ljava/lang/Throwable;)V", error.object);
+      } catch (second) {
+        // ハンドラが投げた例外は、本物でも捨てられる
+        if (!(second instanceof Thrown)) throw second;
+      }
+      yield* this.#shutdown();
+      throw new JavaThrowable(chain);
     }
   }
 
@@ -298,9 +341,9 @@ export class Jvm {
     return chain;
   }
 
-  #virtualCall(object: JavaObject, name: string, descriptor: string) {
+  #virtualCall(object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]) {
     const loaded = this.#classOf(object);
-    return call(this.#functionOf(loaded.methods[loaded.slots.get(name + descriptor)!]!)!, !descriptor.endsWith("V"), object);
+    return call(this.#functionOf(loaded.methods[loaded.slots.get(name + descriptor)!]!)!, descriptor.endsWith("V") ? "V" : "a", object, ...args);
   }
 
   #classOf(object: JavaObject): LoadedClass {
@@ -313,7 +356,7 @@ export class Jvm {
     if (loaded.state === "failed") {
       const error = yield* this.#newThrowable("java/lang/NoClassDefFoundError", `Could not initialize class ${externalName(loaded.name)}`);
       const { owner, method } = this.#findMethod(this.#link(THROWABLE, "<clinit>"), "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;")!;
-      yield call(this.#functionOf({ owner, method })!, true, error, loaded.failure!);
+      yield call(this.#functionOf({ owner, method })!, "a", error, loaded.failure!);
       throw new Thrown(error);
     }
     loaded.state = "initializing";
@@ -321,7 +364,7 @@ export class Jvm {
       (loaded.exports[STRING_CONSTANTS] as JavaFunction)();
       for (const parent of this.#parentsToInitialize(loaded)) yield* this.#initialize(parent);
       const initializer = loaded.exports["<clinit>()V"] as JavaFunction | undefined;
-      if (initializer) yield call(initializer, false);
+      if (initializer) yield call(initializer, "V");
       if (loaded.name === "jdk/internal/misc/UnsafeConstants") this.#defineUnsafeConstants(loaded.name);
       loaded.state = "initialized";
     } catch (error) {
@@ -355,7 +398,7 @@ export class Jvm {
     const loaded = this.#link(className, "<init>");
     yield* this.#initialize(loaded);
     const object = (loaded.exports[ALLOCATE] as JavaFunction)() as JavaObject;
-    yield call(loaded.exports[`<init>${constructor}`] as JavaFunction, false, object, ...args);
+    yield call(loaded.exports[`<init>${constructor}`] as JavaFunction, "V", object, ...args);
     return object;
   }
 
@@ -468,6 +511,7 @@ export class Jvm {
       mirror = (this.#link(CLASS, "<init>").exports[ALLOCATE] as JavaFunction)() as JavaObject;
       this.#mirrors.set(loaded, mirror);
       this.#mirrored.set(mirror, loaded);
+      this.#placeMirror(mirror, loaded.name);
       this.#field(CLASS, "modifiers", "C").set(mirror, this.#modifiersOf(loaded));
       this.#field(CLASS, "primitive", "Z").set(mirror, Number(!loaded.file && !loaded.name.startsWith("[")));
       if (loaded.name.startsWith("[")) {
@@ -542,6 +586,9 @@ export class Jvm {
       intern: (text, string) => this.#intern(text, string),
       identityHash: (object) => this.#identityHash(object),
       cloneObject: (object) => this.#cloneObject(object),
+      invoke: function* (this: Jvm, object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference> {
+        return yield this.#virtualCall(object, name, descriptor, ...args);
+      }.bind(this),
       initialize: (className) => this.#initialize(this.#link(className, "<clinit>")),
       isInitialized: (className) => this.#link(className, "<clinit>").state === "initialized",
       classFile: (className) => this.#classes.get(className)?.file,
@@ -560,10 +607,24 @@ export class Jvm {
         if (!this.#options.write) throw new UnimplementedCall("java/io/FileOutputStream", "writeBytes", "出力先がない");
         this.#options.write(descriptor, bytes);
       },
+      defineBaseModule: (module) => {
+        this.#baseModule = module;
+        this.#placeMirrors();
+      },
+      appLoader: () => this.#appLoader,
+      moduleVersions: new Map(),
+      isBase: (className) => this.#parse(className) !== undefined && this.#isBase(className),
       unimplemented: (className, method, reason) => {
         throw new UnimplementedCall(className, method, reason);
       },
       fillInStackTrace: (throwable) => this.#fillInStackTrace(throwable),
+      framesOf: (backtrace) =>
+        (this.#traces.get(backtrace) ?? []).map((frame) => ({
+          className: frame.owner.name,
+          methodName: frame.method.name,
+          fileName: frame.owner.file!.sourceFile,
+          line: frame.method.flags & ACC_NATIVE ? "native" : lineOf(frame),
+        })),
       describeNull: (throwable) => {
         const frame = this.#framesOf(throwable)[0];
         return frame?.method.code && describeNull(frame.owner.file!, frame.method, frame.at);
