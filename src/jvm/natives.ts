@@ -242,7 +242,7 @@ export const PARTIAL_NATIVES: Record<string, string> = {
     "利用者のクラスローダーには定義できない",
   "java/lang/Object.notify()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Object.notifyAll()V": "ロックを持たずに呼んでも、例外にならない",
-  "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドだけ。動かさずに止めておく",
+  "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドと、java.lang.ref.Cleanerのスレッドだけ。動かさずに止めておく",
 };
 
 /** 実装済みのnativeメソッドのキー */
