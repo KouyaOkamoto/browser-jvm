@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { JavaThrowable, Jvm, UnimplementedCall, type Natives } from "./jvm.ts";
+import { JavaThrowable, Jvm, UnimplementedCall, type JvmOptions } from "./jvm.ts";
 
 const EXIT_UNIMPLEMENTED = 70;
 
@@ -46,7 +46,8 @@ function write(text: string): void {
   if (output.length > 65536) flush();
 }
 
-const natives: Natives = nativesFile ? (await import(pathToFileURL(resolve(nativesFile)).href)).default(write) : {};
+const natives: JvmOptions["natives"] =
+  nativesFile && (await import(pathToFileURL(resolve(nativesFile)).href)).default(write);
 const directories = classPath.split(":");
 const find = (roots: string[], name: string) => {
   const file = roots.map((root) => join(root, `${name}.class`)).find((path) => existsSync(path));
@@ -77,10 +78,10 @@ try {
   record({
     type: "uncaught",
     thread: "main",
-    throwable: [{ class: error.className, message: error.javaMessage }],
+    throwable: error.chain,
   });
   flush();
-  console.error(`Exception in thread "main" ${error.message}`);
+  console.error([`Exception in thread "main" ${error.message}`, ...error.trace.map((line) => `\tat ${line}`)].join("\n"));
   exitCode = 1;
 }
 flush();

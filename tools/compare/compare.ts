@@ -107,8 +107,8 @@ const childEnv = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-export function compileJava(sources: string[], outDir: string, classPath: string[] = []): void {
-  const options = ["--release", "25", "-encoding", "UTF-8", "-cp", classPath.join(":"), "-d", outDir];
+export function compileJava(sources: string[], outDir: string, classPath: string[] = [], extra: string[] = []): void {
+  const options = ["--release", "25", "-encoding", "UTF-8", "-cp", classPath.join(":"), "-d", outDir, ...extra];
   execFileSync(jdk("javac"), [...options, ...sources], {
     env: childEnv(),
     stdio: ["ignore", "inherit", "inherit"],
