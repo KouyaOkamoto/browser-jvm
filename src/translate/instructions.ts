@@ -9,7 +9,7 @@ export interface Instruction {
   opcode: number;
   /** ローカル変数の番号、定数プールの番号、即値など。命令ごとに意味が違う */
   operand: number;
-  /** iincの増分 */
+  /** iincの増分、multianewarrayの次元の数 */
   increment: number;
   /** 分岐先。switchでは先頭がdefault */
   targets: number[];
@@ -93,6 +93,7 @@ export function decode(code: Uint8Array): Instruction[] {
         increment = view.getInt8(at + 1);
       } else if (size === 1) operand = view.getUint8(at);
       else if (size >= 2) operand = view.getUint16(at);
+      if (opcode === 0xc5) increment = view.getUint8(at + 2);
       at += size;
     }
     out.push({ at: start, next: at, opcode, operand, increment, targets, keys });

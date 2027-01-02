@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 import { buildTestSupport } from "../../test/support/build.ts";
 import { compileJava, type Support } from "../compare/compare.ts";
+import { javaBase } from "../java-base.ts";
 import { serve } from "../serve.ts";
 import { executeAll, type Outcome } from "./execute.ts";
 import { generateProgram } from "./generate.ts";
@@ -42,7 +43,8 @@ export function build(sources: Record<string, string>): Prepared {
   names.forEach((name, i) => writeFileSync(files[i]!, sources[name]!));
   const support = buildTestSupport(directory);
   compileJava(files, join(directory, "classes"), [support.nativeClasses]);
-  const classes: Record<string, Uint8Array> = {};
+  const object = "java/lang/Object";
+  const classes: Record<string, Uint8Array> = { [object]: readFileSync(join(javaBase(), `${object}.class`)) };
   for (const from of [join(directory, "classes"), support.nativeClasses]) {
     for (const file of readdirSync(from)) classes[file.replace(/\.class$/, "")] = readFileSync(join(from, file));
   }

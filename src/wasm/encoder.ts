@@ -43,6 +43,9 @@ export const t = {
   funcref: [0x70],
   ref: (type: number): Bytes => [0x64, ...sleb(type)],
   refNull: (type: number): Bytes => [0x63, ...sleb(type)],
+  /** 構造体と配列の要素だけに使える型 */
+  i8: [0x78],
+  i16: [0x77],
 };
 
 /** 命令 */
@@ -155,10 +158,29 @@ export const op = {
   refNull: (type: number): number[] => [0xd0, ...sleb(type)],
   structNew: (type: number): number[] => [0xfb, 0, ...uleb(type)],
   structGet: (type: number, field: number): number[] => [0xfb, 2, ...uleb(type), ...uleb(field)],
+  structNewDefault: (type: number): number[] => [0xfb, 1, ...uleb(type)],
+  structGetS: (type: number, field: number): number[] => [0xfb, 3, ...uleb(type), ...uleb(field)],
+  structGetU: (type: number, field: number): number[] => [0xfb, 4, ...uleb(type), ...uleb(field)],
+  arrayNewDefault: (type: number): number[] => [0xfb, 7, ...uleb(type)],
+  arrayGet: (type: number): number[] => [0xfb, 11, ...uleb(type)],
+  arrayGetS: (type: number): number[] => [0xfb, 12, ...uleb(type)],
+  arrayGetU: (type: number): number[] => [0xfb, 13, ...uleb(type)],
+  arraySet: (type: number): number[] => [0xfb, 14, ...uleb(type)],
+  arrayLen: [0xfb, 15],
+  arrayCopy: (to: number, from: number): number[] => [0xfb, 17, ...uleb(to), ...uleb(from)],
+  refEq: [0xd3],
+  i32GeU: [0x4f],
   structSet: (type: number, field: number): number[] => [0xfb, 5, ...uleb(type), ...uleb(field)],
   refTest: (type: number): number[] => [0xfb, 20, ...sleb(type)],
   refCast: (type: number): number[] => [0xfb, 22, ...sleb(type)],
 } as const;
+
+const field = (type: Bytes): Bytes => [...type, 1];
+/** typeGroupに渡す型。中身はどれも変更できる */
+export const structType = (fields: readonly Bytes[], parent?: number): Bytes => [
+  0x50, ...vec(parent === undefined ? [] : [uleb(parent)]), 0x5f, ...vec(fields.map(field)),
+];
+export const arrayType = (element: Bytes): Bytes => [0x50, 0, 0x5e, ...field(element)];
 
 export interface StructType {
   /** 変更できるフィールドの型 */
@@ -188,22 +210,17 @@ export class ModuleBuilder {
     return this.#typeCount++;
   }
 
+  /** 書き出し済みの型の並びを、1つの再帰グループとして定義する。先頭の型の番号を返す */
+  typeGroup(types: readonly Bytes[]): number {
+    const first = this.#typeCount;
+    this.#types.push([0x4e, ...vec(types)]);
+    this.#typeCount += types.length;
+    return first;
+  }
+
   /** 構造体の再帰グループを定義し、先頭の型の番号を返す。どの型も継承できる */
   structGroup(structs: readonly StructType[]): number {
-    const first = this.#typeCount;
-    this.#types.push([
-      0x4e,
-      ...vec(
-        structs.map(({ fields, parent }) => [
-          0x50,
-          ...vec(parent === undefined ? [] : [uleb(parent)]),
-          0x5f,
-          ...vec(fields.map((field) => [...field, 1])),
-        ]),
-      ),
-    ]);
-    this.#typeCount += structs.length;
-    return first;
+    return this.typeGroup(structs.map(({ fields, parent }) => structType(fields, parent)));
   }
 
   importFunc(module: string, field: string, type: number): number {

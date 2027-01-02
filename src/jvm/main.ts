@@ -9,6 +9,7 @@ const EXIT_UNIMPLEMENTED = 70;
 const argv = process.argv.slice(2);
 let classPath: string | undefined;
 let nativesFile: string | undefined;
+let baseDirectory: string | undefined;
 let alwaysDispatch = false;
 while (argv[0]?.startsWith("-")) {
   if (argv[0] === "--always-dispatch") {
@@ -19,11 +20,12 @@ while (argv[0]?.startsWith("-")) {
   const [option, value] = argv.splice(0, 2);
   if (option === "-cp") classPath = value;
   else if (option === "--natives") nativesFile = value;
+  else if (option === "--java-base") baseDirectory = value;
   else classPath = undefined;
 }
-const [mainClass] = argv;
+const [mainClass, ...programArguments] = argv;
 if (!classPath || !mainClass) {
-  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--natives ファイル.ts] -cp ディレクトリ メインクラス [引数...]");
+  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--natives ファイル.ts] [--java-base ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
   process.exit(2);
 }
 
@@ -46,18 +48,20 @@ function write(text: string): void {
 
 const natives: Natives = nativesFile ? (await import(pathToFileURL(resolve(nativesFile)).href)).default(write) : {};
 const directories = classPath.split(":");
+const find = (roots: string[], name: string) => {
+  const file = roots.map((root) => join(root, `${name}.class`)).find((path) => existsSync(path));
+  return file ? readFileSync(file) : undefined;
+};
 const jvm = new Jvm({
   natives,
   alwaysDispatch,
-  findClass(name) {
-    const file = directories.map((directory) => join(directory, `${name}.class`)).find((path) => existsSync(path));
-    return file ? readFileSync(file) : undefined;
-  },
+  findClass: (name) => find(directories, name),
+  findBaseClass: (name) => (baseDirectory ? find([baseDirectory], name) : undefined),
 });
 
 let exitCode = 0;
 try {
-  await jvm.runMain(mainClass);
+  await jvm.runMain(mainClass, programArguments);
 } catch (error) {
   if (error instanceof UnimplementedCall) {
     record({ type: "unimplemented", method: error.method });

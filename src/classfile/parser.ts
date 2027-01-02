@@ -56,6 +56,11 @@ export interface Member {
   descriptor: string;
 }
 
+export interface Field extends Member {
+  /** ConstantValue属性の、定数プールでの番号 */
+  constantIndex?: number;
+}
+
 export interface Method extends Member {
   code?: Code;
 }
@@ -67,12 +72,14 @@ export interface ClassFile {
   name: string;
   superName: string | null;
   interfaces: string[];
-  fields: Member[];
+  fields: Field[];
   methods: Method[];
   constants: ConstantPool;
 }
 
+export const ACC_PUBLIC = 0x0001;
 export const ACC_PRIVATE = 0x0002;
+export const ACC_PROTECTED = 0x0004;
 export const ACC_STATIC = 0x0008;
 export const ACC_SYNCHRONIZED = 0x0020;
 export const ACC_NATIVE = 0x0100;
@@ -305,8 +312,10 @@ function readClass(r: Reader): ClassFile {
   const interfaces = r.list(r.u2(), () => constants.className(r.u2()));
   const member = (): Member => ({ flags: r.u2(), name: constants.utf8(r.u2()), descriptor: constants.utf8(r.u2()) });
   const fields = r.list(r.u2(), () => {
-    const field = member();
-    readAttributes(r, constants, () => {});
+    const field: Field = member();
+    readAttributes(r, constants, (attribute) => {
+      if (attribute === "ConstantValue") field.constantIndex = r.u2();
+    });
     return field;
   });
   const methods = r.list(r.u2(), () => {

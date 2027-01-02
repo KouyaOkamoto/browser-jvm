@@ -11,6 +11,9 @@ public class Initialization {
     static class Child extends Parent implements Constant, Defaulted { static final int LITERAL = 9; static final long BIG = 1L << 40; static int c = noted(3); }
     static class Other { static int o = noted(50); static void method() {} }
     static class Created { static { noted(60); } Created() { noted(61); } }
+    static class Top { static { noted(70); } }
+    interface Early { int VALUE = noted(71); default void early() {} }
+    static class Bottom extends Top implements Early { static { noted(72); } static int value = 73; }
     static class Unused { static { noted(999); } }
 
     // 互いに初期化し合うクラス。途中の値が見える
@@ -36,6 +39,8 @@ public class Initialization {
         for (int i = 0; i < 2; i++) Other.method();
         new Created();
         new Created();
+        // 親クラス、親インターフェース、自分の順
+        TestOutput.print(Bottom.value);
         TestOutput.print(Left.value);
         TestOutput.print(Right.value);
         Child.shared += 2;

@@ -1,9 +1,15 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseClass, type ClassFile } from "../src/classfile/parser.ts";
+import { translateClass } from "../src/translate/class.ts";
+import { UnimplementedError } from "../src/translate/method.ts";
 import { browserJvmTarget, compare, compileJava, javaTarget, runTarget, type Support } from "../tools/compare/compare.ts";
+import { javaBase } from "../tools/java-base.ts";
+import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 import { buildTestSupport } from "./support/build.ts";
 
 const fixtures = new URL("fixtures/objects/", import.meta.url).pathname;
@@ -13,7 +19,13 @@ let support: Support;
 before(() => {
   classes = mkdtempSync(join(tmpdir(), "bjvm-objects-"));
   support = buildTestSupport(classes);
-  compileJava(readdirSync(fixtures).map((name) => join(fixtures, name)), classes, [support.nativeClasses]);
+  const packages = new URL("fixtures/packages/", import.meta.url).pathname;
+  const sources = [fixtures, packages].flatMap((directory) =>
+    readdirSync(directory, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".java"))
+      .map((name) => join(directory, name)),
+  );
+  compileJava(sources, classes, [support.nativeClasses]);
 });
 after(() => rmSync(classes, { recursive: true, force: true }));
 
@@ -29,6 +41,37 @@ test("フィールド、コンストラクタ、継承、インターフェー�
 test("すべての型の配列と多次元配列が本物と一致する", async () => void (await assertMatches("Arrays")));
 test("instanceofとキャストが本物と一致する", async () => void (await assertMatches("Casts")));
 test("クラスの初期化の順番が本物と一致する", async () => void (await assertMatches("Initialization")));
+test("定数のフィールドは、初期化の前から値が入っている", async () => {
+  execFileSync(new URL("../.toolchain/jdk/bin/java", import.meta.url).pathname, [
+    new URL("support/ConstantFields.java", import.meta.url).pathname, classes,
+  ], { stdio: ["ignore", "inherit", "pipe"] });
+  await assertMatches("ConstantFields");
+});
+
+test("パッケージをまたぐ上書き、橋渡しメソッド、ひし形の継承が本物と一致する", async () => void (await assertMatches("PackagesMain")));
+
+test("java.baseの全クラスを、正しいWasmに変換できる", () => {
+  const base = javaBase();
+  const files = new Map<string, ClassFile>();
+  const find = (name: string) => {
+    let file = files.get(name);
+    if (!file) {
+      const path = join(base, `${name}.class`);
+      // 実行時に作られるクラスなど、ファイルのないものがある
+      if (!existsSync(path)) throw new UnimplementedError(`クラス${name}が見つからない`);
+      files.set(name, (file = parseClass(readFileSync(path))));
+    }
+    return file;
+  };
+  const names = readdirSync(base, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".class"));
+  assert.ok(names.length > 5000);
+  for (const name of names) {
+    const file = find(name.slice(0, -".class".length));
+    const { bytes } = translateClass(file, find);
+    // validateは理由を返さないので、正しくないときだけコンパイルしてエラーを見る
+    if (!WebAssembly.validate(bytes)) assert.doesNotThrow(() => new WebAssembly.Module(bytes), name);
+  }
+});
 
 test("キャスト、配列への代入、範囲外、負の長さの例外が、メッセージまで本物と一致する", async () => {
   const cases = {
@@ -42,6 +85,14 @@ test("キャスト、配列への代入、範囲外、負の長さの例外が�
       assert.equal(uncaught[0]?.throwable[0]?.class, `java.lang.${exception}`);
     }),
   );
+});
+
+test("オブジェクト、配列、キャスト、クラスの初期化が、Chromeでも本物と一致する", async (t) => {
+  const names = ["Objects", "Arrays", "Casts", "Initialization"];
+  const source = (name: string) => readFileSync(join(fixtures, `${name}.java`), "utf8");
+  const prepared = build(Object.fromEntries(names.map((name) => [name, source(name)])));
+  t.after(prepared.dispose);
+  assert.deepEqual(await runInChrome(prepared), runInJava(prepared));
 });
 
 test("nullを使うと、どの操作でもNullPointerExceptionになる", async () => {
