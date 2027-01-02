@@ -768,7 +768,8 @@ export class Jvm {
     const file = parseClass(bytes);
     if (this.#parse(file.name)) {
       yield* this.#throwNew(
-        "java/lang/LinkageError", `loader '${loader === null ? "bootstrap" : "app"}' attempted duplicate class definition for ${external(file.name)}.`,
+        "java/lang/LinkageError", `loader '${loader === null ? "bootstrap" : "app"}' attempted duplicate class definition for ${external(file.name)}.` +
+          ` (${external(file.name)} is in ${this.#moduleOf(file.name)})`,
       );
     }
     return this.#addGenerated(file, loader === null);
@@ -1081,16 +1082,17 @@ export class Jvm {
     return array;
   }
 
+  #moduleOf(name: string): string {
+    const element = name.replace(/^\[+L?/, "").replace(/;$/, "");
+    const home = this.#homeOf(name.startsWith("[") && !name.endsWith(";") ? "java/lang/Object" : element);
+    if (!home) return "unnamed module of loader 'app'";
+    const { loader } = home;
+    const loaderName = loader && this.#text(this.#field("java/lang/ClassLoader", "name", "Ljava/lang/String;").get(loader) as Reference);
+    return `module ${home.name} of loader '${loaderName ?? "bootstrap"}'`;
+  }
+
   #describeModules(a: string, b: string): string {
-    const moduleOf = (name: string) => {
-      const element = name.replace(/^\[+L?/, "").replace(/;$/, "");
-      const home = this.#homeOf(name.startsWith("[") && !name.endsWith(";") ? "java/lang/Object" : element);
-      if (!home) return "unnamed module of loader 'app'";
-      const { loader } = home;
-      const loaderName = loader && this.#text(this.#field("java/lang/ClassLoader", "name", "Ljava/lang/String;").get(loader) as Reference);
-      return `module ${home.name} of loader '${loaderName ?? "bootstrap"}'`;
-    };
-    const [moduleA, moduleB] = [moduleOf(a), moduleOf(b)];
+    const [moduleA, moduleB] = [this.#moduleOf(a), this.#moduleOf(b)];
     return moduleA === moduleB
       ? `${external(a)} and ${external(b)} are in ${moduleA}`
       : `${external(a)} is in ${moduleA}; ${external(b)} is in ${moduleB}`;

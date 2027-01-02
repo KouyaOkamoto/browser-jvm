@@ -3,7 +3,7 @@
 import type { JavaObject } from "./heap.ts";
 import { IMAGE_ADDRESS } from "./memory.ts";
 import type { NativeAccess, Natives } from "./natives.ts";
-import { JAVA_HOME } from "./system-natives.ts";
+import { JAVA_HOME, workingDirectory } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 /** 読み込んだことにするライブラリ。中の未実装のnativeメソッドは、呼ばれたときに名前つきで落ちる */
@@ -34,7 +34,7 @@ export function libraryNatives(vm: NativeAccess): Natives {
       return 1;
     },
     // 起動したときのディレクトリ。ファイルを読み書きする処理は、まだない
-    "sun/nio/fs/UnixNativeDispatcher.getcwd()[B": () => bytes("/"),
+    "sun/nio/fs/UnixNativeDispatcher.getcwd()[B": () => bytes(workingDirectory(vm)),
     // OSによって使えたり使えなかったりする機能は、どれもないと答える
     "sun/nio/fs/UnixNativeDispatcher.init()I": () => 0,
     "sun/nio/fs/LinuxNativeDispatcher.init()V": () => {},

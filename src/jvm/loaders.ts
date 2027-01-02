@@ -3,6 +3,7 @@
 import type { JavaObject } from "./heap.ts";
 import type { NativeAccess, Natives } from "./natives.ts";
 import { bytesOf } from "./method-handles.ts";
+import { workingDirectory } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 export function loaderNatives(vm: NativeAccess): Natives {
@@ -12,7 +13,7 @@ export function loaderNatives(vm: NativeAccess): Natives {
   /** ファイルシステムを作るまでは、シンボリックリンクがないものとして、文字だけで正規化する */
   const canonical = (path: string) => {
     const parts: string[] = [];
-    for (const part of path.split("/")) {
+    for (const part of (path.startsWith("/") ? path : `${workingDirectory(vm)}/${path}`).split("/")) {
       if (part === "..") parts.pop();
       else if (part !== "" && part !== ".") parts.push(part);
     }
@@ -25,7 +26,7 @@ export function loaderNatives(vm: NativeAccess): Natives {
     "java/io/UnixFileSystem.getBooleanAttributes0(Ljava/io/File;)I": (_: unknown, file: JavaObject) => {
       const path = canonical(vm.text(vm.getField(file, "java/io/File", "path", "Ljava/lang/String;") as JavaObject)!);
       // クラスを探すディレクトリのことだけは、ファイルシステムがなくても分かる
-      const classPath = (vm.properties["java.class.path"] ?? "").split(":").map((each) => canonical(`/${each}`));
+      const classPath = (vm.properties["java.class.path"] ?? "").split(":").map(canonical);
       // クラスパスの中にファイルがないことも分かる
       const isMissing = classPath.some((directory) => {
         const prefix = directory === "/" ? "/" : `${directory}/`;

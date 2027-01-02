@@ -69,7 +69,7 @@ const jvm = new Jvm({
   natives,
   alwaysDispatch,
   write: writeBytes,
-  properties: { "java.class.path": classPath },
+  properties: { "java.class.path": classPath, "user.dir": process.cwd() },
   findClass: (name) => find(directories, name),
   hasClassPathEntry: (path) => directories.some((root) => existsSync(join(root, path))),
   jdkImage: jdkDirectory ? openImage(join(jdkDirectory, "lib/modules")) : undefined,
