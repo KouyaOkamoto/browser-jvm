@@ -10,7 +10,7 @@ import { build, prepare, runInChrome, runInJava, runInNode, type Outcome } from 
 const COUNT = 1000;
 const SEED = 1;
 
-test(`ランダムに生成した${COUNT}個の計算プログラムで、NodeとChromeの結果が本物と一致する`, async (t) => {
+test(`ランダムに生成した${COUNT}個の計算と例外のプログラムで、NodeとChromeの結果が本物と一致する`, async (t) => {
   const prepared = prepare(SEED, COUNT);
   t.after(prepared.dispose);
   const expected = runInJava(prepared);
@@ -52,6 +52,7 @@ test(`ランダムに生成した${COUNT}個の計算プログラムで、Node�
     require(0xaa, 0xab); // switch
     require(0xac, 0xaf); // 値を返すreturn
     require(0xb8, 0xb8); // invokestatic
+    require(0xbf, 0xbf); // athrow
     assert.deepEqual(missing, []);
   });
 });

@@ -60,11 +60,19 @@ export interface Linker {
   isInstance(name: string): number[];
   raiseCast(name: string, object: readonly number[]): number[];
   checkStore(): number[];
+  /** 例外を作るタスクを積む命令を受け取り、その例外を投げる */
+  raise(task: readonly number[]): number[];
+  stringConstant(utf8Index: number): number[];
+  classConstant(name: string): number[];
+  /** Javaの例外を表すWasmの例外の種類 */
+  readonly thrown: number;
 }
 
 export interface TranslatedMethod {
   locals: Bytes[];
   body: number[];
+  /** 変換後の位置と、元の命令の位置を交互に並べたもの */
+  positions: number[];
 }
 
 /** 1回の呼び出しが使うスタックの見積もり (バイト)。実際より小さくならないように選ぶ */
@@ -153,6 +161,9 @@ class MethodTranslator {
   #temporaries = 0;
   /** 入口での残りのスタックの大きさを持つ変数。ほかのメソッドを呼ばなければない */
   #savedStack: number | undefined;
+  /** このメソッドの分を引いた後の、残りのスタックの大きさ。例外を捕まえたときに戻す */
+  #enteredStack: number | undefined;
+  readonly #positions: number[] = [];
 
   constructor(owner: ClassFile, method: Method, linker: Linker) {
     this.#owner = owner;
@@ -166,7 +177,6 @@ class MethodTranslator {
 
   translate(alwaysDispatch: boolean): TranslatedMethod {
     const code = this.#method.code!;
-    if (code.handlers.length > 0) throw new UnimplementedError("例外の捕捉");
     if (this.#owner.major < 50) throw new UnimplementedError("StackMapTableを使わない古いclassファイル");
 
     let slot = 0;
@@ -174,9 +184,10 @@ class MethodTranslator {
       this.#localNumbers.set(`local ${slot} ${kind}`, i);
       slot += isWide(kind) ? 2 : 1;
     });
-    this.#blocks = splitBlocks(decode(code.bytes));
+    this.#blocks = splitBlocks(decode(code.bytes), code.handlers);
     const callsMethod = this.#blocks.some((b) => b.instructions.some((i) => i.opcode >= 0xb6 && i.opcode <= 0xba));
-    if (callsMethod) this.#savedStack = this.#newLocal(t.i32);
+    if (callsMethod || code.handlers.length > 0) this.#savedStack = this.#newLocal(t.i32);
+    if (code.handlers.length > 0) this.#enteredStack = this.#newLocal(t.i32);
     for (const frame of code.frames) {
       this.#states.set(frame.offset, {
         locals: expandLocals(frame.locals.map(kindOfVerification)),
@@ -196,29 +207,33 @@ class MethodTranslator {
       this.#blocks,
       {
         out: this.out,
-        emit: (block) => this.#emitBlock(this.#blocks[block]!),
+        emit: (block, jump) => this.#emitBlock(this.#blocks[block]!, jump),
         newLocal: () => this.#newLocal(t.i32),
       },
       alwaysDispatch,
     );
     const values = this.#params.length + this.#locals.length + code.maxStack;
     if (values > MAX_VALUES) throw new UnimplementedError(`ローカル変数とスタックが多すぎるメソッド (${values}個)`);
-    return { locals: this.#locals, body: this.#withStackCheck(values) };
+    const check = this.#stackCheck(values);
+    const positions = this.#positions.map((value, i) => (i % 2 === 0 ? value + check.length : value));
+    return { locals: this.#locals, body: check.concat(this.out), positions };
   }
 
   /**
    * 呼び出しのたびに残りのスタックを減らし、なくなったらStackOverflowErrorにする。
    * Wasm自身のスタックが尽きると、Javaの例外にできないため
    */
-  #withStackCheck(values: number): number[] {
-    if (this.#savedStack === undefined) return this.out;
+  #stackCheck(values: number): number[] {
+    if (this.#savedStack === undefined) return [];
     const { stackLeft } = this.#linker;
     return [
       ...op.globalGet(stackLeft), ...op.localTee(this.#savedStack),
-      ...op.i32Const(FRAME_BASE + FRAME_VALUE * values), ...op.i32Sub, ...op.globalSet(stackLeft),
+      ...op.i32Const(FRAME_BASE + FRAME_VALUE * values), ...op.i32Sub,
+      ...(this.#enteredStack === undefined ? [] : op.localTee(this.#enteredStack)),
+      ...op.globalSet(stackLeft),
       ...op.globalGet(stackLeft), ...op.i32Const(0), ...op.i32LtS,
       ...op.ifStart(), ...this.#raise("stackOverflow"), ...op.end,
-    ].concat(this.out);
+    ];
   }
 
   #newLocal(type: Bytes): number {
@@ -265,20 +280,47 @@ class MethodTranslator {
     if (!matches) throw new VerifyError(`分岐先の型が合わない: ${to.start}`);
   }
 
-  #emitBlock(block: Block): void {
+  #emitBlock(block: Block, jump: (handler: number, nesting: number) => number[]): void {
     const entry = this.#states.get(block.start);
     if (!entry) throw new VerifyError(`型が分からない: ${block.start}`);
+    if (block.handlers.length === 0) return this.#emitBlockBody(block, entry);
+    // 分岐の条件は、外側のblockの結果として残す
+    const result = block.successors.length > 1 ? t.i32 : undefined;
+    this.#emit(result ? op.blockResult(result) : op.blockStart);
+    this.#emit(op.blockResult(wasmType.a), op.tryTable(this.#linker.thrown, 0, result));
+    const check = (locals: State["locals"]) => {
+      for (const { block: handler } of block.handlers) this.#checkFlow({ locals, stack: ["a"] }, this.#blocks[handler]!);
+    };
+    check(entry.locals);
+    this.#emitBlockBody(block, entry);
+    check(this.#state.locals);
+    this.#emit(op.end, op.br(1), op.end);
+
+    const exception = this.#named("stack 0", "a");
+    this.#emit(op.localSet(exception), op.localGet(this.#enteredStack!), op.globalSet(this.#linker.stackLeft));
+    for (const { block: handler, catchType } of block.handlers) {
+      if (catchType === null) this.#emit(jump(handler, 1));
+      else {
+        this.#emit(op.localGet(exception), this.#linker.isInstance(catchType));
+        this.#emit(op.ifStart(), jump(handler, 2), op.end);
+      }
+    }
+    this.#emit(op.localGet(exception), op.throw(this.#linker.thrown), op.end);
+  }
+
+  #emitBlockBody(block: Block, entry: State): void {
     this.#state = { locals: [...entry.locals], stack: [...entry.stack] };
     entry.stack.forEach((kind, i) => this.#emit(op.localGet(this.#named(`stack ${i}`, kind))));
 
     const last = block.instructions.at(-1)!;
     for (const instruction of block.instructions) {
       this.#temporaries = 0;
+      this.#positions.push(this.out.length, instruction.at);
       if (instruction === last && instruction.targets.length > 0) this.#emitBranch(instruction, block.successors.length);
       else this.#emitInstruction(instruction);
     }
     if (isReturn(last)) return;
-    if (last.targets.length === 0) this.#spill();
+    if (last.targets.length === 0 && block.successors.length > 0) this.#spill();
     for (const successor of block.successors) this.#checkFlow(this.#state, this.#blocks[successor]!);
   }
 
@@ -398,7 +440,15 @@ class MethodTranslator {
       this.#emit(op.localGet(array!.local), op.refCast(ARRAY), op.structGet(ARRAY, ARRAY_LENGTH));
       this.#push("i");
     } else if (opcode === 0xc0 || opcode === 0xc1) this.#emitTypeCheck(opcode === 0xc0, this.#owner.constants.className(operand));
-    else throw new UnimplementedError(describeOpcode(opcode));
+    else if (opcode === 0xbf) {
+      const [exception] = this.#takeKinds(["a"]);
+      this.#checkNull(exception!.local);
+      this.#emit(op.localGet(exception!.local), op.throw(this.#linker.thrown));
+    } else if (opcode === 0xc2 || opcode === 0xc3) {
+      // スレッドが1つの間は、ロックは必ず取れる。取り合いはスレッドと一緒に作る (docs/adr/0005-exceptions.md)
+      const [lock] = this.#takeKinds(["a"]);
+      this.#checkNull(lock!.local);
+    } else throw new UnimplementedError(describeOpcode(opcode));
   }
 
   #emitConstant(opcode: number, operand: number): void {
@@ -419,6 +469,8 @@ class MethodTranslator {
         case "long": return constant("l", op.i64Const(entry.value));
         case "float": return constant("f", op.f32Const(entry.bits));
         case "double": return constant("d", op.f64Const(entry.bits));
+        case "string": return constant("a", this.#linker.stringConstant(entry.index));
+        case "class": return constant("a", this.#linker.classConstant(this.#owner.constants.className(operand)));
         default: throw new UnimplementedError(`${entry.tag}の定数`);
       }
     }
@@ -598,7 +650,7 @@ class MethodTranslator {
   }
 
   #raise(kind: keyof typeof RAISE): number[] {
-    return [...op.i32Const(RAISE[kind]), ...this.#linker.call("raise"), ...op.unreachable];
+    return this.#linker.raise([...op.i32Const(RAISE[kind]), ...this.#linker.call("raise")]);
   }
 
   /** nullを使うとWasmはトラップし、Javaの例外にできない。先に調べる */
@@ -664,7 +716,7 @@ class MethodTranslator {
   #emitNewArray(name: string): void {
     const [length] = this.#takeKinds(["i"]);
     this.#emit(op.localGet(length!.local), op.i32Const(0), op.i32LtS);
-    this.#emit(op.ifStart(), op.localGet(length!.local), this.#linker.call("raiseNegativeSize"), op.unreachable, op.end);
+    this.#emit(op.ifStart(), this.#linker.raise([...op.localGet(length!.local), ...this.#linker.call("raiseNegativeSize")]), op.end);
     this.#emit(this.#linker.classOf(name), newArray(elementOf(name.slice(1)), length!.local));
     this.#push("a");
   }
@@ -679,7 +731,7 @@ class MethodTranslator {
     this.#checkNull(array);
     this.#emit(op.localGet(array), op.refCast(object), op.structGet(object, ARRAY_DATA), op.localSet(elements));
     this.#emit(op.localGet(index), length, op.i32GeU);
-    this.#emit(op.ifStart(), op.localGet(index), length, this.#linker.call("raiseIndex"), op.unreachable, op.end);
+    this.#emit(op.ifStart(), this.#linker.raise([...op.localGet(index), ...length, ...this.#linker.call("raiseIndex")]), op.end);
     return elements;
   }
 

@@ -58,15 +58,17 @@ test("終わらない再帰は、1段の大きさによらずStackOverflowError�
 
 test("未実装の機能は、メソッド名つきのエラーで落ちる", async () => {
   const cases = {
-    UsesLibrary: ["java.lang.Math.<clinit>", "int 1\n"],
     UsesNative: ["UsesNative.missing", ""],
-    UsesInitializer: ["UsesInitializer.<clinit>", ""],
-    UsesCatch: ["UsesCatch.caught", ""],
+    UsesLambda: ["UsesLambda.main", ""],
   };
   for (const [name, [method, stdout]] of Object.entries(cases)) {
     const run = await runTarget(browserJvmTarget, program(name));
     assert.deepEqual([run.problem, run.exitCode, run.stdout.toString()], [`未実装: ${method}`, 70, stdout], run.stderr);
   }
+});
+
+test("標準ライブラリの呼び出し、クラスの初期化、例外の捕捉が本物と一致する", async () => {
+  for (const name of ["UsesLibrary", "UsesInitializer", "UsesCatch"]) await assertMatches(name);
 });
 
 test("構造化できない制御フローも、本物と一致する", async () => {

@@ -1,6 +1,6 @@
 // バイトコードを命令の列に読み取る (JVM仕様 第6章)。
 
-import { ClassFormatError } from "../classfile/parser.ts";
+import { ClassFormatError, type Handler } from "../classfile/parser.ts";
 
 export interface Instruction {
   at: number;
@@ -115,15 +115,24 @@ export interface Block {
    * 条件分岐では [成立, 不成立]、switchでは [default, 各値...]、それ以外は高々1つ
    */
   successors: number[];
+  /** 中で例外が起きたときに進むブロック。先に書かれたものを優先する */
+  handlers: { block: number; catchType: string | null }[];
   /** 分岐先になっているか。その場合はStackMapTableに型が書かれている */
   isTarget: boolean;
   start: number;
 }
 
+/** 例外を投げることがある命令か */
+const mayThrow = ({ opcode }: Instruction): boolean =>
+  opcode === 0x12 || opcode === 0x13 || // 文字列やクラスの定数
+  (opcode >= 0x2e && opcode <= 0x35) || (opcode >= 0x4f && opcode <= 0x56) || // 配列の要素
+  [0x6c, 0x6d, 0x70, 0x71].includes(opcode) || // 整数の除算と剰余
+  (opcode >= 0xb2 && opcode <= 0xc3) || opcode === 0xc5;
+
 /** 入口から届くブロックだけを返す。先頭が入口 */
-export function splitBlocks(instructions: Instruction[]): Block[] {
-  const targets = new Set(instructions.flatMap((i) => i.targets));
-  const starts = new Set([0, ...targets]);
+export function splitBlocks(instructions: Instruction[], handlers: readonly Handler[] = []): Block[] {
+  const targets = new Set([...instructions.flatMap((i) => i.targets), ...handlers.map((h) => h.handler)]);
+  const starts = new Set([0, ...targets, ...handlers.flatMap((h) => [h.start, h.end])]);
   for (const i of instructions) if (i.targets.length > 0 || endsFlow(i)) starts.add(i.next);
 
   const indexAt = new Map(instructions.map((i, index) => [i.at, index]));
@@ -138,7 +147,7 @@ export function splitBlocks(instructions: Instruction[]): Block[] {
     let number = numbers.get(start);
     if (number === undefined) {
       numbers.set(start, (number = blocks.length));
-      blocks.push({ instructions: [], successors: [], isTarget: targets.has(start), start });
+      blocks.push({ instructions: [], successors: [], handlers: [], isTarget: targets.has(start), start });
     }
     return number;
   };
@@ -153,6 +162,10 @@ export function splitBlocks(instructions: Instruction[]): Block[] {
     } while (!endsFlow(last) && last.targets.length === 0 && !starts.has(last.next));
     block.successors = last.targets.map(visit);
     if (!endsFlow(last)) block.successors.push(visit(last.next));
+    if (!block.instructions.some(mayThrow)) continue;
+    block.handlers = handlers
+      .filter((h) => h.start <= block.start && block.start < h.end)
+      .map((h) => ({ block: visit(h.handler), catchType: h.catchType }));
   }
   return blocks;
 }

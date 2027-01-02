@@ -1,9 +1,19 @@
 // フィールドの配置。クラスの親の鎖だけから決まるので、どのモジュールで計算しても同じになる。
 
 import { ACC_STATIC, type ClassFile, type Field, type MemberRef } from "../classfile/parser.ts";
-import { structType, type Bytes, type ModuleBuilder } from "../wasm/encoder.ts";
+import { ModuleBuilder, op, structType, type Bytes } from "../wasm/encoder.ts";
 import { UnimplementedError } from "./method.ts";
-import { HEADER, HEADER_SIZE, OBJECT, storageOf } from "./types.ts";
+import {
+  defineSharedTypes,
+  HEADER,
+  HEADER_SIZE,
+  kindOf,
+  nullableObject,
+  OBJECT,
+  signOf,
+  storageOf,
+  wasmType,
+} from "./types.ts";
 
 /** 名前からクラスを探す。なければ例外を投げる */
 export type FindClass = (name: string) => ClassFile;
@@ -91,4 +101,20 @@ export class Layouts {
   statics(file: ClassFile): number {
     return this.#struct(staticFields(file).map((field) => storageOf(field.descriptor)));
   }
+}
+
+/** JavaScriptから1つのインスタンスフィールドを読み書きするモジュール。getとsetをエクスポートする */
+export function translateAccess(find: FindClass, target: MemberRef): Uint8Array<ArrayBuffer> {
+  const found = findField(find, target);
+  if (!found || isStatic(found.field)) throw new Error(`フィールド${target.className}.${target.name}がない`);
+  const m = new ModuleBuilder();
+  defineSharedTypes(m);
+  const { type, index } = new Layouts(m, find).instanceField(found.owner, found.field);
+  const value = wasmType[kindOf(target.descriptor)];
+  const sign = signOf(target.descriptor);
+  const get = sign === "S" ? op.structGetS : sign === "U" ? op.structGetU : op.structGet;
+  const object = [...op.localGet(0), ...op.refCast(type)];
+  m.exportFunc("get", m.define(m.func([nullableObject], [value]), [], [...object, ...get(type, index)]));
+  m.exportFunc("set", m.define(m.func([nullableObject, value], []), [], [...object, ...op.localGet(1), ...op.structSet(type, index)]));
+  return m.build();
 }

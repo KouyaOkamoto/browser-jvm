@@ -48,6 +48,10 @@ export interface Code {
   bytes: Uint8Array;
   handlers: Handler[];
   frames: Frame[];
+  /** 命令の位置から行番号への対応。書かれていなければ空 */
+  lines: { start: number; line: number }[];
+  /** デバッグ情報にある変数の名前。書かれていなければ空 */
+  variables: { start: number; end: number; name: string; slot: number }[];
 }
 
 export interface Member {
@@ -75,12 +79,19 @@ export interface ClassFile {
   fields: Field[];
   methods: Method[];
   constants: ConstantPool;
+  /** SourceFile属性の、ソースファイルの名前 */
+  sourceFile?: string;
+  /** 入れ子のクラスなら、InnerClasses属性に書かれた、ソースコードどおりのフラグ */
+  innerFlags?: number;
 }
 
 export const ACC_PUBLIC = 0x0001;
 export const ACC_PRIVATE = 0x0002;
 export const ACC_PROTECTED = 0x0004;
 export const ACC_STATIC = 0x0008;
+export const ACC_FINAL = 0x0010;
+/** classファイルのフラグだけにある印。リフレクションでは見えない */
+export const ACC_SUPER = 0x0020;
 export const ACC_SYNCHRONIZED = 0x0020;
 export const ACC_NATIVE = 0x0100;
 export const ACC_INTERFACE = 0x0200;
@@ -280,10 +291,21 @@ function readCode(r: Reader, constants: ConstantPool, initial: VerificationType[
     return { start, end, handler, catchType: type === 0 ? null : constants.className(type) };
   });
   let frames: Frame[] = [];
+  const lines: Code["lines"] = [];
+  const variables: Code["variables"] = [];
   readAttributes(r, constants, (name) => {
     if (name === "StackMapTable") frames = readFrames(r, constants, initial);
+    else if (name === "LineNumberTable") lines.push(...r.list(r.u2(), () => ({ start: r.u2(), line: r.u2() })));
+    else if (name === "LocalVariableTable") {
+      variables.push(
+        ...r.list(r.u2(), () => {
+          const [start, length, nameIndex, , slot] = [r.u2(), r.u2(), r.u2(), r.u2(), r.u2()];
+          return { start, end: start + length, name: constants.utf8(nameIndex), slot };
+        }),
+      );
+    }
   });
-  return { maxStack, maxLocals, bytes, handlers, frames };
+  return { maxStack, maxLocals, bytes, handlers, frames, lines, variables };
 }
 
 export function parseClass(bytes: Uint8Array): ClassFile {
@@ -325,7 +347,17 @@ function readClass(r: Reader): ClassFile {
     });
     return method;
   });
-  readAttributes(r, constants, () => {});
+  let sourceFile: string | undefined;
+  let innerFlags: number | undefined;
+  readAttributes(r, constants, (attribute) => {
+    if (attribute === "SourceFile") sourceFile = constants.utf8(r.u2());
+    else if (attribute === "InnerClasses") {
+      for (let n = r.u2(); n > 0; n--) {
+        const [inner, , , innerClassFlags] = [r.u2(), r.u2(), r.u2(), r.u2()];
+        if (constants.className(inner) === name) innerFlags = innerClassFlags;
+      }
+    }
+  });
   if (r.at !== r.bytes.length) throw new ClassFormatError("ファイルの末尾に余分なデータがある");
   return {
     major,
@@ -337,6 +369,8 @@ function readClass(r: Reader): ClassFile {
     fields,
     methods,
     constants,
+    sourceFile,
+    innerFlags,
   };
 }
 

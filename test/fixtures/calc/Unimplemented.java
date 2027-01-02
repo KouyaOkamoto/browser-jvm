@@ -1,4 +1,4 @@
-/** まだ動かない機能。どれもメソッド名つきのエラーで落ちる必要がある。 */
+/** 動かない間はメソッド名つきのエラーで落ち、動くようになれば本物と一致する必要がある機能。 */
 public class Unimplemented {}
 
 class UsesLibrary {
@@ -13,6 +13,13 @@ class UsesNative {
 
     public static void main(String[] args) {
         TestOutput.print(missing(1));
+    }
+}
+
+class UsesLambda {
+    public static void main(String[] args) {
+        Runnable action = () -> TestOutput.print(1);
+        action.run();
     }
 }
 

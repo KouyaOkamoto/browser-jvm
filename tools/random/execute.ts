@@ -1,6 +1,6 @@
 // classファイルの集まりを受け取り、プログラムを1つずつ新しいJVMで動かす。
 // NodeとChromeのWorkerの両方で使う。
-import { JavaThrowable, Jvm } from "../../src/jvm/jvm.ts";
+import { createBaseClassCache, JavaThrowable, Jvm } from "../../src/jvm/jvm.ts";
 import createNatives from "../../test/support/test-output.ts";
 
 export interface Outcome {
@@ -9,14 +9,30 @@ export interface Outcome {
   end: string;
 }
 
-export async function executeAll(names: string[], classes: Record<string, Uint8Array>, alwaysDispatch = false): Promise<Outcome[]> {
+type FindClass = (name: string) => Uint8Array | undefined;
+
+export async function executeAll(
+  names: string[],
+  classes: Record<string, Uint8Array>,
+  readBaseClass: FindClass,
+  alwaysDispatch = false,
+): Promise<Outcome[]> {
+  const baseClassCache = createBaseClassCache();
+  const missing = new Set<string>();
+  const findBaseClass: FindClass = (name) => {
+    // java.baseのクラスは、必ずパッケージの中にある
+    if (!name.includes("/") || missing.has(name)) return undefined;
+    const bytes = readBaseClass(name);
+    if (!bytes) missing.add(name);
+    return bytes;
+  };
   const outcomes: Outcome[] = [];
   for (const name of names) {
     let stdout = "";
     let end = "return";
     try {
       const natives = createNatives((text) => void (stdout += text));
-      await new Jvm({ findClass: (className) => classes[className], natives, alwaysDispatch }).runMain(name);
+      await new Jvm({ findClass: (className) => classes[className], findBaseClass, baseClassCache, natives, alwaysDispatch }).runMain(name);
     } catch (error) {
       // 自作JVM自身の失敗は、Javaの例外とは違う文字列になるので、必ず不一致になる
       end = error instanceof JavaThrowable ? error.message : `自作JVMの失敗: ${error}`;

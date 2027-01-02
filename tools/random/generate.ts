@@ -1,5 +1,5 @@
 // 計算プログラムをランダムに作る。同じ種からは必ず同じプログラムができる。
-// 作るプログラムは必ず終わり、標準ライブラリを使わない。
+// 作るプログラムは必ず終わる。標準ライブラリは、例外のクラスだけを使う。
 
 type Type = "int" | "long" | "float" | "double" | "byte" | "short" | "char" | "boolean";
 
@@ -12,6 +12,9 @@ const BOUNDARY: Record<"int" | "long" | "float" | "double", readonly string[]> =
   float: ["0f", "-0f", "1f", "-1.5f", "0.1f", "16777217f", "2.1474836E9f", "-9.3E18f", "1e-45f", "3.4028235e38f", "(1f / 0f)", "(-1f / 0f)", "(0f / 0f)"],
   double: ["0.0", "-0.0", "1.0", "-2.5", "0.1", "2147483648.5", "9.3e18", "-1e300", "4.9e-324", "1.7976931348623157e308", "(1.0 / 0.0)", "(-1.0 / 0.0)", "(0.0 / 0.0)"],
 };
+
+/** throwとcatchに使う例外。RuntimeExceptionは、ほかのすべての親 */
+const EXCEPTIONS = ["ArithmeticException", "IllegalStateException", "RuntimeException"] as const;
 
 /** 32ビットの状態を持つ乱数 (mulberry32) */
 function random(seed: number): () => number {
@@ -41,6 +44,8 @@ interface MethodInfo {
 
 /** プログラム全体で実行する文の数の目安 */
 const MAX_COST = 20_000;
+/** 1つのメソッドの文がこれより多くなったら、入れ子の文は増やさない。メソッドは64KBまでしか書けない */
+const MAX_STATEMENTS = 60;
 
 class Generator {
   readonly #next: () => number;
@@ -52,8 +57,11 @@ class Generator {
   /** 今いる場所が、メソッド1回の呼び出しで実行される回数 */
   #repeats = 1;
   #cost = 0;
+  #statementCount = 0;
   #result: Type = "int";
   #mayDivideByZero = false;
+  /** 今いる場所を囲む、finallyのあるtryの数 */
+  #finallyDepth = 0;
 
   constructor(seed: number) {
     this.#next = random(seed);
@@ -119,6 +127,7 @@ class Generator {
     this.#labels = [];
     this.#repeats = 1;
     this.#cost = 0;
+    this.#statementCount = 0;
     this.#result = result;
   }
 
@@ -165,9 +174,10 @@ class Generator {
 
   #statement(indent: number): string {
     this.#cost += this.#repeats;
+    this.#statementCount++;
     const pad = "    ".repeat(indent);
-    const nested = indent < 6;
-    const kind = this.#int(nested ? 14 : 5);
+    const nested = indent < 6 && this.#statementCount < MAX_STATEMENTS;
+    const kind = this.#int(nested ? 16 : 5);
     switch (kind) {
       case 0: case 1: case 2: {
         const { name, type } = this.#assignable();
@@ -189,6 +199,8 @@ class Generator {
         return this.#switch(indent);
       case 12:
         return this.#declare(this.#pick([...NUMERIC, "boolean"] as const), indent);
+      case 13: case 14:
+        return this.#try(indent);
       default: {
         // オペランドスタックに値を残したまま分岐するswitch式
         const type = this.#pick(WIDE);
@@ -198,6 +210,29 @@ class Generator {
         return `${pad}${target.name} = (${type}) (${this.#expression(type, 2)} + switch (${this.#expression("int", 2)}) { ${cases.join("")}default -> ${this.#expression(type, 2)}; });\n`;
       }
     }
+  }
+
+  #try(indent: number): string {
+    const pad = "    ".repeat(indent);
+    const block = (statements: string) => `{\n${statements}${pad}}`;
+    // finallyの中身は抜け道ごとに複製されるので、深く入れ子にするとクラスが大きくなりすぎる
+    const hasFinally = this.#finallyDepth === 0 && this.#chance(0.5);
+    if (hasFinally) this.#finallyDepth++;
+    const caught = EXCEPTIONS.filter(() => this.#chance(0.5));
+    if (caught.length === 0 && !hasFinally) caught.push(this.#pick(EXCEPTIONS));
+    // 捕まらない例外が多いと、ほとんどのプログラムが途中で終わってしまう
+    const thrown = this.#pick(caught.length > 0 && this.#chance(0.95) ? caught : EXCEPTIONS);
+    const raise = `${pad}    if (${this.#expression("boolean", 2)}) throw new ${thrown}(${this.#chance(0.5) ? '"thrown"' : ""});\n`;
+    let out = `${pad}try ${block(this.#scope(1 + this.#int(2), indent + 1) + raise + this.#scope(this.#int(3), indent + 1))}`;
+    for (const type of caught) {
+      const name = this.#name("e");
+      const message = `${pad}    TestOutput.print(${name}.getMessage());\n`;
+      out += ` catch (${type} ${name}) ${block(message + this.#scope(this.#int(3), indent + 1))}`;
+    }
+    // returnやbreakで抜けるときも、finallyは必ず通る
+    if (hasFinally) out += ` finally ${block(this.#scope(1 + this.#int(2), indent + 1))}`;
+    if (hasFinally) this.#finallyDepth--;
+    return `${out}\n`;
   }
 
   #jump(): string {
