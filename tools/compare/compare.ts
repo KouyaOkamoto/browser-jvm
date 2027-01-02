@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { javaBase } from "../java-base.ts";
+import { jdkHome } from "../java-base.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 const jdk = (tool: string) => join(root, ".toolchain/jdk/bin", tool);
@@ -88,8 +88,8 @@ export const browserJvmTarget: Target = {
   command: (program) => [
     process.execPath,
     join(root, "src/jvm/main.ts"),
-    "--java-base",
-    javaBase(),
+    "--jdk",
+    jdkHome(),
     ...(program.support ? ["--natives", program.support.natives] : []),
     "-cp",
     program.support ? `${program.support.nativeClasses}:${program.classPath}` : program.classPath,

@@ -10,6 +10,8 @@ import { methodHandleNatives } from "./method-handles.ts";
 import { reflectionNatives } from "./reflection.ts";
 import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
+import { libraryNatives } from "./libraries.ts";
+import type { JdkImage } from "./memory.ts";
 import { unsafeNatives } from "./unsafe.ts";
 
 /**
@@ -65,8 +67,8 @@ export interface NativeAccess {
   targetMethod(resolved: JavaObject): JavaFunction | null;
   /** 隠しクラスを読み込み、名前を返す。hostはLookupのクラス */
   defineHiddenClass(bytes: Uint8Array, host: string, isNestmate: boolean): string;
-  /** ふつうのクラスを読み込み、名前を返す。isBaseならブートストラップ、違えばアプリのクラスローダーに定義する */
-  defineClass(bytes: Uint8Array, isBase: boolean): Task<string>;
+  /** ふつうのクラスを読み込み、名前を返す。loaderは、ブートストラップを表すnullか、アプリのクラスローダー */
+  defineClass(bytes: Uint8Array, loader: Reference): Task<string>;
   /** 2つのクラスのモジュールとクラスローダーの説明。例外のメッセージに使う */
   describeModules(a: string, b: string): string;
   /** 宣言したクラスと、そのクラスのフィールドから、読み書きの方法を求める */
@@ -101,17 +103,21 @@ export interface NativeAccess {
   currentThread(): JavaObject;
   /** java.baseの起動が終わったか */
   isBooted(): boolean;
-  /** java.baseを表すModuleができたことを伝える */
-  defineBaseModule(module: JavaObject): void;
-  /** 起動の後に作られたモジュールのパッケージを登録する。名前は "java/util" の形 */
-  addPackages(module: JavaObject, isApplication: boolean, names: string[]): void;
+  /** モジュールができたことを伝える。パッケージの名前は "java/util" の形 */
+  defineModule(name: string, module: JavaObject, loader: Reference, packages: string[]): void;
+  /** 名前のあるモジュールのパッケージに入るクラスか */
+  isInModule(className: string): boolean;
   /** アプリのクラスのクラスローダー。起動が終わるまではnull */
   appLoader(): Reference;
   /** モジュールを定義したときに渡された版 */
   readonly moduleVersions: Map<JavaObject, Reference>;
-  /** java.baseのクラスか。読み込んでいないクラスにも使える */
-  isBase(className: string): boolean;
+  /** クラスを定義したクラスローダー。ブートストラップならnull */
+  loaderOf(className: string): Reference;
+  /** クラスパスにファイルかディレクトリがあるか。分からなければundefined */
+  hasClassPathEntry(path: string): boolean | undefined;
   properties: Readonly<Record<string, string>>;
+  /** JDKのクラスと資源をまとめたファイル */
+  jdkImage: JdkImage | undefined;
   write(descriptor: number, bytes: Uint8Array): void;
   /** まだ対応していない使い方を、メソッド名つきのエラーにする */
   unimplemented(className: string, method: string, reason: string): never;
@@ -176,6 +182,7 @@ export function baseNatives(vm: NativeAccess): Natives {
 
   return {
     ...unsafeNatives(vm),
+    ...libraryNatives(vm),
     ...systemNatives(vm),
     ...reflectionNatives(vm),
     ...loaderNatives(vm),

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { implementedNatives, PARTIAL_NATIVES } from "../src/jvm/natives.ts";
 import { compileJava } from "../tools/compare/compare.ts";
-import { javaBase } from "../tools/java-base.ts";
+import { jdkHome } from "../tools/java-base.ts";
 import { declaredNatives } from "../tools/natives.ts";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -36,7 +36,7 @@ test("プログラムが読み込んだクラスのうち、未実装のnative�
   const work = mkdtempSync(join(tmpdir(), "bjvm-natives-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   compileJava([join(root, "test/fixtures/natives/OwnNative.java")], work);
-  const run = node("src/jvm/main.ts", "--missing-natives", "--java-base", javaBase(), "-cp", work, "OwnNative");
+  const run = node("src/jvm/main.ts", "--missing-natives", "--jdk", jdkHome(), "-cp", work, "OwnNative");
   const lines = run.stderr.trimEnd().split("\n");
   assert.equal(run.stdout, "動いた\n");
   assert.ok(lines.includes("OwnNative.missing(I)J"), run.stderr);

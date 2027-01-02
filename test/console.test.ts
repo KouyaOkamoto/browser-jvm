@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserJvmTarget, compare, compileJava, javaTarget, runTarget } from "../tools/compare/compare.ts";
-import { javaBase } from "../tools/java-base.ts";
+import { javaBase, jdkClasses } from "../tools/java-base.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 
 const fixtures = new URL("fixtures/console", import.meta.url).pathname;
@@ -42,7 +42,7 @@ test("printlnの文字が、本物と同じjava.baseのメソッドを通って�
 test("動かしているjava.baseのclassファイルは、固定した版のJDKのものと1バイトも違わない", (t) => {
   const fresh = mkdtempSync(join(tmpdir(), "bjvm-java-base-"));
   t.after(() => rmSync(fresh, { recursive: true, force: true }));
-  const jdk = join(javaBase(), "..");
+  const jdk = join(jdkClasses(), "..");
   execFileSync(join(jdk, "bin/jimage"), ["extract", `--dir=${fresh}`, "--include=regex:/java.base/.*\\.class", join(jdk, "lib/modules")]);
   const digest = (directory: string) => {
     const names = readdirSync(directory, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".class")).sort();

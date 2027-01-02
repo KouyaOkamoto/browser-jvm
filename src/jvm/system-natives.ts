@@ -35,9 +35,10 @@ const PLATFORM_PROPERTY_ORDER = [
   "stdin_encoding", "stdout_encoding", "sun_arch_abi", "sun_arch_data_model", "sun_cpu_endian", "sun_cpu_isalist",
   "sun_io_unicode_encoding", "sun_jnu_encoding", "sun_os_patch_level", "user_dir", "user_home", "user_name",
 ];
+export const JAVA_HOME = "/java";
 /** JVMが用意するシステムプロパティ。利用者の指定で上書きできる */
 const VM_PROPERTIES: Record<string, string> = {
-  "java.home": "/java",
+  "java.home": JAVA_HOME,
   "java.vm.specification.name": "Java Virtual Machine Specification",
   "java.vm.specification.vendor": "Oracle Corporation",
   "java.vm.specification.version": "25",
@@ -48,6 +49,8 @@ const VM_PROPERTIES: Record<string, string> = {
   "java.class.path": "",
   "java.library.path": "",
   "sun.boot.library.path": "",
+  // JDKのイメージは、ファイルを開かずに、全体がメモリにあるものとして読む
+  "jdk.image.map.all": "true",
 };
 
 const MEMORY = 4n * 1024n * 1024n * 1024n;

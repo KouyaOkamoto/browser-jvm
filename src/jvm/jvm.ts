@@ -34,6 +34,7 @@ import { describeNull } from "../translate/null-message.ts";
 import { elementOf } from "../translate/types.ts";
 import { createHeap, type ClassInfo, type JavaFunction, type JavaObject } from "./heap.ts";
 import { Invoker } from "./invoke.ts";
+import type { JdkImage } from "./memory.ts";
 import { Linkage } from "./method-handles.ts";
 import { baseNatives, external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
 import { call, isTask, Running, Thrown, type Reference, type Task } from "./tasks.ts";
@@ -44,8 +45,12 @@ export type { NativeAccess, Natives };
 export interface JvmOptions {
   /** 内部形式のクラス名 (java/lang/Object) から、classファイルの中身を返す */
   findClass(name: string): Uint8Array | undefined;
-  /** java.baseのクラスを、findClassより先に探す */
-  findBaseClass?(name: string): Uint8Array | undefined;
+  /** クラスパスに、この相対パスのファイルかディレクトリがあるか。渡さなければ、classファイルのほかは分からない */
+  hasClassPathEntry?(path: string): boolean;
+  /** JDKのモジュールのクラスを返す。モジュールのパッケージの名前は重ならないので、findClassより先に探す */
+  findModuleClass?(module: string, name: string): Uint8Array | undefined;
+  /** JDKのクラスと資源をまとめたファイル。Javaのコードが、モジュールの中身を探すときに読む */
+  jdkImage?: JdkImage;
   /** java.baseのほかのnativeメソッド */
   natives?: (vm: NativeAccess) => Natives;
   /** ファイル記述子への書き込み。1が標準出力、2が標準エラー出力 */
@@ -57,7 +62,7 @@ export interface JvmOptions {
   baseClassCache?: BaseClassCache;
 }
 
-/** java.baseのクラスを変換した結果。同じ設定のJVMの間で使い回せる */
+/** JDKのクラスを変換した結果。同じ設定のJVMの間で使い回せる */
 export interface BaseClassCache {
   files: Map<string, ClassFile>;
   modules: Map<string, CompiledClass>;
@@ -109,6 +114,13 @@ interface LinkFailure {
   class: string;
   message: string | null;
   cause?: { class: string; message: string | null };
+}
+
+/** パッケージが入っているモジュール。loaderがnullなら、ブートストラップクラスローダー */
+interface ModuleHome {
+  name: string;
+  module: JavaObject;
+  loader: Reference;
 }
 
 /** メソッドと、それを宣言したクラス */
@@ -163,7 +175,8 @@ const componentOf = (array: string) =>
 
 export class Jvm {
   readonly #options: JvmOptions;
-  readonly #files = new Map<string, { file: ClassFile; isBase: boolean }>();
+  /** isJdkは、JDKのモジュールから読んだか、JDKのクラスローダーに定義されたか */
+  readonly #files = new Map<string, { file: ClassFile; isJdk: boolean }>();
   readonly #classes = new Map<string, LoadedClass>();
   readonly #classesById: LoadedClass[] = [];
   /** 変換したモジュールの名前からの対応 */
@@ -183,8 +196,8 @@ export class Jvm {
   /** メソッドハンドルの呼び出し先。heap.tsのsetTargetに渡した番号が添字 */
   readonly #targets: Declared[] = [];
   readonly #invoker = new Invoker();
-  /** 起動の後に作られたモジュールのパッケージ。キーは、アプリのクラスローダーのものかと、パッケージの名前 */
-  readonly #packageModules = new Map<string, JavaObject>();
+  /** 名前のあるモジュールのパッケージ。起動の途中でjava.baseから順にできる。キーは "java/util/" の形 */
+  readonly #packages = new Map<string, ModuleHome>();
   #hiddenClasses = 0;
   /** Javaのコードがその場で作ったクラス。同じ名前でも、JVMごとに中身が違いうる */
   readonly #generated = new Set<string>();
@@ -192,8 +205,7 @@ export class Jvm {
   readonly #cloners = new Map<string, JavaFunction>();
   #mainThread: JavaObject | undefined;
   #isBooted = false;
-  /** java.baseを表すModuleと、アプリのクラスのクラスローダー。起動の途中でできる */
-  #baseModule: Reference = null;
+  /** アプリのクラスのクラスローダー。起動の途中でできる */
   #appLoader: Reference = null;
   /** 次のハッシュ値を作る種 */
   #hashSeed = 0x2545f491;
@@ -211,26 +223,30 @@ export class Jvm {
   /** mainを呼ぶ。捕捉されなかったJavaの例外は、JavaThrowableとして投げる */
   async runMain(mainClass: string, args: string[] = []): Promise<void> {
     const name = mainClass.replaceAll(".", "/");
-    const loaded = this.#link(name, "main");
+    await this.#runTask(
+      this.#reportUncaught(
+        function* (this: Jvm): Task<void> {
+          // クラスがどのモジュールのものかは、起動が終わるまで分からないので、先に起動する
+          yield* this.#boot();
+          const loaded = this.#link(name, "main");
+          const main = this.#findMain(loaded, args);
+          yield* this.#initialize(loaded);
+          yield call(main.method, "V", ...(main.takesArguments ? [this.#newArray("[Ljava/lang/String;", 0)] : []));
+        }.call(this),
+      ),
+    );
+  }
+
+  #findMain(loaded: LoadedClass, args: string[]): { method: JavaFunction; takesArguments: boolean } {
     // Java 25では、引数のないmainとインスタンスのmainも入口になる。引数のあるほうを優先する
     for (const descriptor of ["([Ljava/lang/String;)V", "()V"]) {
       const found = this.#findMethod(loaded, "main", descriptor);
       if (!found || found.method.flags & ACC_PRIVATE) continue;
-      if (!isStatic(found.method)) throw new UnimplementedCall(name, "main", "インスタンスのmain");
-      if (args.length > 0) throw new UnimplementedCall(name, "main", "引数の文字列");
-      const main = this.#functionOf(found)!;
-      await this.#runTask(
-        this.#reportUncaught(
-          function* (this: Jvm): Task<void> {
-            yield* this.#boot();
-            yield* this.#initialize(loaded);
-            yield call(main, "V", ...(descriptor === "()V" ? [] : [this.#newArray("[Ljava/lang/String;", 0)]));
-          }.call(this),
-        ),
-      );
-      return;
+      if (!isStatic(found.method)) throw new UnimplementedCall(loaded.name, "main", "インスタンスのmain");
+      if (args.length > 0) throw new UnimplementedCall(loaded.name, "main", "引数の文字列");
+      return { method: this.#functionOf(found)!, takesArguments: descriptor !== "()V" };
     }
-    throw new Error(`mainメソッドがない: ${mainClass}`);
+    throw new Error(`mainメソッドがない: ${external(loaded.name)}`);
   }
 
   /** java.baseを使えるようにする。最初のスレッドを作り、System.initPhase1を呼ぶ */
@@ -268,16 +284,29 @@ export class Jvm {
     yield call(loaded.exports["shutdown()V"] as JavaFunction, "V");
   }
 
+  /** クラスが入っている、名前のあるモジュール。なければ、アプリのクラスパスのクラス */
+  #homeOf(name: string): ModuleHome | undefined {
+    return this.#packages.get(packageOf(name));
+  }
+
+  #loaderOf(name: string): Reference {
+    const home = this.#homeOf(name);
+    return home ? home.loader : this.#isJdk(name) ? null : this.#appLoader;
+  }
+
+  #modulePrefix(name: string): string {
+    const module = this.#homeOf(name)?.name ?? (this.#isJdk(name) ? "java.base" : undefined);
+    return module ? `${module}/` : "";
+  }
+
   /** Classのオブジェクトに、モジュールとクラスローダーを入れる。まだ起動の途中なら、できたときに入れ直す */
   #placeMirror(mirror: JavaObject, name: string): void {
     // 配列は要素の型と同じ所に入る。intなどの型はjava.baseに入る
     const element = name.startsWith("[") ? /^\[+L(.*);$/.exec(name)?.[1] : name;
-    const isApplication = element !== undefined && this.#files.get(element)?.isBase === false;
-    const loader = isApplication ? this.#appLoader : null;
-    const added = element && this.#packageModules.get(`${isApplication} ${packageOf(element)}`);
-    const module = added || (isApplication
-      ? loader && this.#field("java/lang/ClassLoader", "unnamedModule", "Ljava/lang/Module;").get(loader)
-      : this.#baseModule);
+    const home = this.#homeOf(element ?? "java/lang/Object");
+    const loader = element === undefined ? null : this.#loaderOf(element);
+    const module = home?.module
+      ?? (loader && this.#field("java/lang/ClassLoader", "unnamedModule", "Ljava/lang/Module;").get(loader));
     this.#field(CLASS, "classLoader", "Ljava/lang/ClassLoader;").set(mirror, loader);
     this.#field(CLASS, "module", "Ljava/lang/Module;").set(mirror, module);
   }
@@ -308,7 +337,7 @@ export class Jvm {
   }
 
   #describeFrames(frames: Frame<LoadedClass>[]): string[] {
-    return frames.map((frame) => describeFrame(frame, this.#isBase(frame.owner.name) ? "java.base/" : ""));
+    return frames.map((frame) => describeFrame(frame, this.#modulePrefix(frame.owner.name)));
   }
 
   *#reportUncaught(task: Task<void>): Task<void> {
@@ -623,7 +652,7 @@ export class Jvm {
       },
       targetMethod: (resolved) => this.#heap.targetMethod(resolved),
       defineHiddenClass: (bytes, host, isNestmate) => this.#defineHiddenClass(bytes, host, isNestmate),
-      defineClass: (bytes, isBase) => this.#defineClass(bytes, isBase),
+      defineClass: (bytes, loader) => this.#defineClass(bytes, loader),
       construct: (className, descriptor, ...args) => this.#newObject(className, descriptor, ...args),
       invokeAny: (...args) => this.#invoker.invoke(...args),
       selectMethod: (className, method, receiver) => {
@@ -658,21 +687,21 @@ export class Jvm {
       callers: () => captureFrames(this.#classesByModule).filter((frame) => !isHiddenMethod(frame)).map(({ owner }) => owner.name),
       currentThread: () => this.#mainThread!,
       isBooted: () => this.#isBooted,
+      hasClassPathEntry: (path) => this.#options.hasClassPathEntry?.(path),
       properties: this.#options.properties ?? {},
+      jdkImage: this.#options.jdkImage,
       write: (descriptor, bytes) => {
         if (!this.#options.write) throw new UnimplementedCall("java/io/FileOutputStream", "writeBytes", "出力先がない");
         this.#options.write(descriptor, bytes);
       },
-      defineBaseModule: (module) => {
-        this.#baseModule = module;
-        this.#placeMirrors();
+      defineModule: (name, module, loader, packages) => {
+        for (const each of packages) this.#packages.set(`${each}/`, { name, module, loader });
+        if (name === "java.base") this.#placeMirrors();
       },
-      addPackages: (module, isApplication, names) => {
-        for (const name of names) this.#packageModules.set(`${isApplication} ${name}/`, module);
-      },
+      isInModule: (className) => this.#homeOf(className) !== undefined,
       appLoader: () => this.#appLoader,
       moduleVersions: new Map(),
-      isBase: (className) => this.#parse(className) !== undefined && this.#isBase(className),
+      loaderOf: (className) => this.#loaderOf(className),
       unimplemented: (className, method, reason) => {
         throw withFullStack(() => new UnimplementedCall(className, method, reason));
       },
@@ -701,8 +730,8 @@ export class Jvm {
     return found;
   }
 
-  #isBase(name: string): boolean {
-    return this.#files.get(name)?.isBase ?? false;
+  #isJdk(name: string): boolean {
+    return this.#files.get(name)?.isJdk ?? false;
   }
 
   /** classファイルを読むだけで、変換はしない */
@@ -711,16 +740,19 @@ export class Jvm {
     if (known) return known.file;
     const cached = this.#baseClasses.files.get(name);
     if (cached) {
-      this.#files.set(name, { file: cached, isBase: true });
+      this.#files.set(name, { file: cached, isJdk: true });
       return cached;
     }
-    const base = this.#options.findBaseClass?.(name);
-    const bytes = base ?? this.#options.findClass(name);
+    const home = this.#homeOf(name);
+    // java.baseのモジュールができるまでは、どのパッケージがjava.baseのものか分からない
+    const module = home?.name ?? (this.#packages.size === 0 ? "java.base" : undefined);
+    const found = module && this.#options.findModuleClass?.(module, name);
+    const bytes = found || (home ? undefined : this.#options.findClass(name));
     if (!bytes) return undefined;
     const file = parseClass(bytes);
     if (file.name !== name) throw new Error(`${name}のファイルに別のクラス${file.name}が入っている`);
-    if (base) this.#baseClasses.files.set(name, file);
-    this.#files.set(name, { file, isBase: base !== undefined });
+    if (found) this.#baseClasses.files.set(name, file);
+    this.#files.set(name, { file, isJdk: Boolean(found) });
     return file;
   }
 
@@ -728,24 +760,23 @@ export class Jvm {
   #defineHiddenClass(bytes: Uint8Array, host: string, isNestmate: boolean): string {
     const file = parseClass(bytes, `.0x${(++this.#hiddenClasses).toString(16).padStart(16, "0")}`);
     if (isNestmate) file.nestHost = this.#find(host).nestHost ?? host;
-    return this.#addGenerated(file, this.#isBase(host));
+    return this.#addGenerated(file, this.#isJdk(host));
   }
 
-  /** isBaseは、ブートストラップクラスローダーに定義するか。そうでなければ、アプリのクラスローダー */
-  *#defineClass(bytes: Uint8Array, isBase: boolean): Task<string> {
+  /** loaderは、nullかアプリのクラスローダー */
+  *#defineClass(bytes: Uint8Array, loader: Reference): Task<string> {
     const file = parseClass(bytes);
     if (this.#parse(file.name)) {
-      const loader = isBase ? "'bootstrap'" : "'app'";
       yield* this.#throwNew(
-        "java/lang/LinkageError", `loader ${loader} attempted duplicate class definition for ${external(file.name)}.`,
+        "java/lang/LinkageError", `loader '${loader === null ? "bootstrap" : "app"}' attempted duplicate class definition for ${external(file.name)}.`,
       );
     }
-    return this.#addGenerated(file, isBase);
+    return this.#addGenerated(file, loader === null);
   }
 
-  #addGenerated(file: ClassFile, isBase: boolean): string {
+  #addGenerated(file: ClassFile, isJdk: boolean): string {
     this.#generated.add(file.name);
-    this.#files.set(file.name, { file, isBase });
+    this.#files.set(file.name, { file, isJdk });
     this.#link(file.name, "<clinit>");
     return file.name;
   }
@@ -779,7 +810,7 @@ export class Jvm {
   }
 
   #compile(file: ClassFile): CompiledClass {
-    const isShared = this.#isBase(file.name) && !this.#generated.has(file.name);
+    const isShared = this.#isJdk(file.name) && !this.#generated.has(file.name);
     const cached = isShared ? this.#baseClasses.modules.get(file.name) : undefined;
     if (cached) return cached;
     const moduleName = newModuleName();
@@ -910,7 +941,7 @@ export class Jvm {
       const error = yield* this.#newThrowable(failure.class, failure.message);
       const { cause } = failure;
       if (cause) {
-        const again = this.#isBase(cause.class)
+        const again = this.#loaderOf(cause.class) === null
           ? yield* this.#newThrowable(cause.class, cause.message)
           : yield* this.#newThrowable("java/lang/NoClassDefFoundError", cause.class);
         this.#field(THROWABLE, "cause", "Ljava/lang/Throwable;").set(error, again);
@@ -1053,8 +1084,11 @@ export class Jvm {
   #describeModules(a: string, b: string): string {
     const moduleOf = (name: string) => {
       const element = name.replace(/^\[+L?/, "").replace(/;$/, "");
-      const isBase = (name.startsWith("[") && !name.endsWith(";")) || (this.#parse(element) && this.#isBase(element));
-      return isBase ? "module java.base of loader 'bootstrap'" : "unnamed module of loader 'app'";
+      const home = this.#homeOf(name.startsWith("[") && !name.endsWith(";") ? "java/lang/Object" : element);
+      if (!home) return "unnamed module of loader 'app'";
+      const { loader } = home;
+      const loaderName = loader && this.#text(this.#field("java/lang/ClassLoader", "name", "Ljava/lang/String;").get(loader) as Reference);
+      return `module ${home.name} of loader '${loaderName ?? "bootstrap"}'`;
     };
     const [moduleA, moduleB] = [moduleOf(a), moduleOf(b)];
     return moduleA === moduleB

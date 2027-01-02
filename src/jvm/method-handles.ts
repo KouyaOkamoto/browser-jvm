@@ -207,7 +207,7 @@ export function methodHandleNatives(vm: NativeAccess): Natives {
     else kind = isInterface && wanted === KIND.invokeInterface ? KIND.invokeInterface : KIND.invokeVirtual;
     // クラスから探してインターフェースのメソッドが見つかったら、クラスの仮想メソッドとして呼ぶ
     const holder = kind === KIND.invokeVirtual && isInterface ? refc : owner.name;
-    const isCallerSensitive = vm.isBase(owner.name) && method.annotationTypes.includes("Ljdk/internal/reflect/CallerSensitive;");
+    const isCallerSensitive = vm.loaderOf(owner.name) === null && method.annotationTypes.includes("Ljdk/internal/reflect/CallerSensitive;");
     const resolved = vm.allocate(RESOLVED);
     vm.setField(resolved, RESOLVED, "vmholder", CLASS, vm.mirrorOf(holder));
     vm.setTarget(resolved, owner.name, method, kind === KIND.invokeVirtual ? holder : undefined);
@@ -308,14 +308,14 @@ export function methodHandleNatives(vm: NativeAccess): Natives {
     [`${NATIVES}.setCallSiteTargetVolatile(Ljava/lang/invoke/CallSite;Ljava/lang/invoke/MethodHandle;)V`]: setTarget,
     "java/lang/ClassLoader.defineClass0(Ljava/lang/ClassLoader;Ljava/lang/Class;Ljava/lang/String;[BIILjava/security/ProtectionDomain;ZILjava/lang/Object;)Ljava/lang/Class;":
       function* (
-        _loader: Reference, lookup: JavaObject, _name: Reference, bytes: JavaObject, offset: number, length: number,
+        loader: Reference, lookup: JavaObject, _name: Reference, bytes: JavaObject, offset: number, length: number,
         domain: Reference, initialize: number, flags: number, classData: Reference,
       ): Task<JavaObject> {
         const contents = bytesOf(vm, bytes, offset, length);
         const host = vm.mirroredName(lookup);
         const name = flags & HIDDEN_CLASS
           ? vm.defineHiddenClass(contents, host, (flags & NESTMATE_CLASS) !== 0)
-          : yield* vm.defineClass(contents, vm.isBase(host));
+          : yield* vm.defineClass(contents, loader);
         const mirror = vm.mirrorOf(name);
         vm.setField(mirror, "java/lang/Class", "classData", OBJECT, classData);
         vm.setField(mirror, "java/lang/Class", "protectionDomain", "Ljava/security/ProtectionDomain;", domain);
