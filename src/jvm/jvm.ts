@@ -1,6 +1,8 @@
 // クラスの読み込みと呼び出しの解決。NodeとブラウザのWorkerの両方で動く。
 
 import {
+  ACC_ABSTRACT,
+  ACC_INTERFACE,
   ACC_NATIVE,
   ACC_PRIVATE,
   ACC_STATIC,
@@ -91,8 +93,9 @@ export class Jvm {
       const main = this.#resolveStatic({ className: name, name: "main", descriptor, isInterface: false });
       this.#stackLeft.value = STACK_SIZE;
       // Javaのスレッドは、中断できるようにJSPIのスタックで動かす。
-      // 配列はまだないので、引数にはnullを渡す。引数を使うメソッドは、変換の時点で未実装になる
-      await jspi.promising(main)(...(descriptor === "()V" ? [] : [null]));
+      // 配列はまだないので、引数にはnullではない目印を渡す。
+      // 今変換できるのはnullとの比較と受け渡しだけで、配列の中身を使うメソッドは未実装になる
+      await jspi.promising(main)(...(descriptor === "()V" ? [] : [{}]));
       return;
     }
     throw new Error(`mainメソッドがない: ${mainClass}`);
@@ -150,11 +153,26 @@ export class Jvm {
 
   /** クラスの初期化はまだできない。飛ばして進むと結果が変わるので、必要なら失敗させる */
   #requireNoInitializer(file: ClassFile): void {
-    for (let owner = file; ; owner = this.#load(owner.superName, "<clinit>").file) {
-      if (owner.methods.some((m) => m.name === "<clinit>")) {
-        throw new UnimplementedCall(owner.name, "<clinit>", "クラスの初期化");
+    const requireNone = ({ name, methods }: ClassFile) => {
+      if (methods.some((m) => m.name === "<clinit>")) throw new UnimplementedCall(name, "<clinit>", "クラスの初期化");
+    };
+    requireNone(file);
+    // インターフェースの初期化では、親は初期化されない (JVM仕様 5.5)
+    if (file.flags & ACC_INTERFACE) return;
+    const pending = [file];
+    const seen = new Set<string>();
+    for (let owner; (owner = pending.pop()); ) {
+      const parents = owner.superName === null ? owner.interfaces : [owner.superName, ...owner.interfaces];
+      for (const name of parents) {
+        if (name === "java/lang/Object" || seen.has(name)) continue;
+        seen.add(name);
+        const parent = this.#load(name, "<clinit>").file;
+        pending.push(parent);
+        // 親のインターフェースは、defaultメソッドのように中身のあるインスタンスメソッドを持つときだけ初期化される
+        const isInitialized =
+          !(parent.flags & ACC_INTERFACE) || parent.methods.some((m) => !(m.flags & (ACC_ABSTRACT | ACC_STATIC)));
+        if (isInitialized) requireNone(parent);
       }
-      if (owner.superName === null || owner.superName === "java/lang/Object") return;
     }
   }
 

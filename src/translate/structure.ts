@@ -117,6 +117,14 @@ function emitNested(
   };
   const labelOf = (from: number, to: number) => (to <= from ? depth("loop", to) : depth("after", to));
 
+  // 大きなメソッドでも呼び出しのスタックを使い切らないように、後でする仕事を自分で積む
+  const tasks: (() => void)[] = [];
+  const later = (...steps: (() => void)[]) => void tasks.push(...steps.reverse());
+  const close = () => {
+    labels.pop();
+    append(out, op.end);
+  };
+
   const branch = (from: number, to: number) => {
     if (to <= from || needsLabel[to]) append(out, op.br(labelOf(from, to)));
     else tree(to);
@@ -125,40 +133,35 @@ function emitNested(
     if (isLoopHeader[block]) {
       append(out, op.loopStart);
       labels.push({ kind: "loop", block });
+      later(close);
     }
-    within(block, children[block]!.filter((child) => needsLabel[child]));
-    if (isLoopHeader[block]) {
-      labels.pop();
-      append(out, op.end);
-    }
-  };
-  const within = (block: number, followers: number[]) => {
+    const followers = children[block]!.filter((child) => needsLabel[child]);
     // 位置が後のブロックほど外側に置く。先のブロックから後のブロックへ進めるようにするため
     for (const follower of followers.toReversed()) {
       append(out, op.blockStart);
       labels.push({ kind: "after", block: follower });
+      later(close, () => tree(follower));
     }
     emit(order[block]!);
     const next = successors[block]!;
-    if (next.length === 1) branch(block, next[0]!);
+    if (next.length === 1) later(() => branch(block, next[0]!));
     else if (next.length === 2) {
       append(out, op.ifStart());
       labels.push({ kind: "if", block });
-      branch(block, next[0]!);
-      append(out, op.else);
-      branch(block, next[1]!);
-      labels.pop();
-      append(out, op.end);
+      later(
+        () => branch(block, next[0]!),
+        () => {
+          append(out, op.else);
+          branch(block, next[1]!);
+        },
+        close,
+      );
     } else if (next.length > 2) {
       append(out, op.brTable(next.map((to) => labelOf(block, to)), labelOf(block, next[0]!)));
     }
-    for (const follower of followers) {
-      labels.pop();
-      append(out, op.end);
-      tree(follower);
-    }
   };
   tree(0);
+  for (let task; (task = tasks.pop()); ) task();
 }
 
 /** 次のブロックの番号を変数に入れ、ループの先頭のbr_tableで振り分ける */
