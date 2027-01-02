@@ -185,7 +185,7 @@ jvm.stop();
 
 | モジュール | クラスの数 | そのまま (MB) | Brotli (MB) |
 | --- | --- | --- | --- |
-| `java.base`（計測済み） | 7,429 | 29.73 | 6.48 |
+| `java.base`（`module-info` を含む） | 7,429 | 29.73 | 6.48 |
 | `jdk.compiler` | 1,597 | 8.53 | 1.73 |
 | `java.net.http` | 353 | 1.64 | 0.41 |
 | `jdk.httpserver` | 89 | 0.29 | 0.08 |
