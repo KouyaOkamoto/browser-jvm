@@ -1,6 +1,6 @@
 # browser-jvm
 
-ブラウザ内で動くJava 25専用のJVMです。現在はフェーズ1（計算が動く）です。数値の計算とstaticメソッドだけのclassは動きますが、標準ライブラリはまだ使えません。
+ブラウザ内で動くJava 25専用のJVMです。現在はフェーズ2（Hello World）です。数値の計算とstaticメソッドだけのclassは動きますが、標準ライブラリはまだ使えません。
 
 - [実行計画](docs/PLAN.md)
 - [現在の状況](docs/STATUS.md)
