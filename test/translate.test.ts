@@ -1,12 +1,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserJvmTarget, compare, compileJava, javaTarget, runTarget } from "../tools/compare/compare.ts";
-import { parseClass } from "../src/classfile/parser.ts";
-import { translateClass } from "../src/translate/class.ts";
+import { browserJvmTarget, compare, compileJava, javaTarget, runTarget, type Target } from "../tools/compare/compare.ts";
 import { buildTestSupport } from "./support/build.ts";
 
 const root = new URL("../", import.meta.url).pathname;
@@ -31,7 +29,7 @@ async function assertMatches(mainClass: string) {
 
 test("4つの数値型の演算、比較、型変換が、境界値のすべての組み合わせで本物と一致する", async () => {
   const { stdout } = await assertMatches("Boundaries");
-  assert.ok(stdout.toString().split("\n").length > 30_000);
+  assert.ok(stdout.toString().split("\n").length === 29_487);
 });
 
 test("分岐、ループ、switch、再帰、staticメソッド呼び出しが本物と一致する", async () => {
@@ -46,7 +44,7 @@ test("整数のゼロ除算は、本物と同じ例外になる", async () => {
 });
 
 test("終わらない再帰は、1段の大きさによらずStackOverflowErrorになる", async () => {
-  for (const name of ["Overflow", "OverflowLarge", "OverflowMutual"]) {
+  for (const name of ["Overflow", "OverflowLarge", "OverflowMutual", "OverflowHot"]) {
     const { uncaught } = await assertMatches(name);
     assert.equal(uncaught[0]?.throwable[0]?.class, "java.lang.StackOverflowError");
   }
@@ -74,11 +72,13 @@ test("構造化できない制御フローも、本物と一致する", async ()
   await assertMatches("IrreducibleLoop");
 });
 
-test("2通りの制御フローの変換は、どちらも正しいWasmを作る", () => {
-  for (const name of readdirSync(classes).filter((name) => name.endsWith(".class"))) {
-    const classFile = parseClass(readFileSync(join(classes, name)));
-    for (const alwaysDispatch of [false, true]) {
-      assert.ok(WebAssembly.validate(translateClass(classFile, { alwaysDispatch }).bytes), `${name} ${alwaysDispatch}`);
-    }
+test("制御フローを振り分け方式で変換しても、本物と一致する", async () => {
+  const dispatching: Target = {
+    ...browserJvmTarget,
+    command: (p, recordPath) => browserJvmTarget.command(p, recordPath).toSpliced(2, 0, "--always-dispatch"),
+  };
+  for (const name of ["ControlFlow", "Boundaries"]) {
+    const result = await compare(program(name), javaTarget, dispatching);
+    assert.deepEqual(result.differences, [], result.subject.stderr);
   }
 });

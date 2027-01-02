@@ -1,0 +1,544 @@
+// 1つのメソッドのバイトコードを、Wasmの関数の中身に変換する。
+
+import {
+  parseDescriptor,
+  type ClassFile,
+  type MemberRef,
+  type Method,
+  type VerificationType,
+} from "../classfile/parser.ts";
+import { op, t, type Bytes } from "../wasm/encoder.ts";
+import { decode, isReturn, isSwitch, splitBlocks, type Block, type Instruction } from "./instructions.ts";
+import { emitControlFlow } from "./structure.ts";
+
+/** まだ変換できない機能。メッセージはその説明 */
+export class UnimplementedError extends Error {}
+/** classファイルの型のつじつまが合わない */
+export class VerifyError extends Error {}
+
+/** オペランドスタックやローカル変数1つの種類。aは参照 */
+export type Kind = "i" | "l" | "f" | "d" | "a";
+
+export const wasmType: Record<Kind, Bytes> = { i: t.i32, l: t.i64, f: t.f32, d: t.f64, a: t.anyref };
+
+export function kindOf(descriptor: string): Kind {
+  switch (descriptor[0]) {
+    case "J": return "l";
+    case "F": return "f";
+    case "D": return "d";
+    case "L": case "[": return "a";
+    default: return "i";
+  }
+}
+
+/** JVMが投げる例外の番号。Wasmのコードは番号だけを渡す */
+export const RAISE = { arithmetic: 0, stackOverflow: 1 } as const;
+
+/** メソッドの外にあるものを使う命令を作る */
+export interface Linker {
+  /** 番号の例外を投げる関数 (i32) -> () */
+  raise: number;
+  /** 浮動小数点数の剰余 (f64, f64) -> f64 */
+  remainder: number;
+  /** 残りのスタックの大きさを持つi32のグローバル変数 */
+  stackLeft: number;
+  invokeStatic(target: MemberRef): number[];
+}
+
+export interface TranslatedMethod {
+  locals: Bytes[];
+  body: number[];
+}
+
+/** 1回の呼び出しが使うスタックの見積もり (バイト)。実際より小さくならないように選ぶ */
+const FRAME_BASE = 96;
+const FRAME_VALUE = 8;
+
+// 型ごとの命令。添字はiload、iaddなどと同じ int, long, float, double, 参照 の順
+const KINDS: readonly Kind[] = ["i", "l", "f", "d", "a"];
+const ARITHMETIC: readonly (readonly (readonly number[] | undefined)[])[] = [
+  [op.i32Add, op.i64Add, op.f32Add, op.f64Add],
+  [op.i32Sub, op.i64Sub, op.f32Sub, op.f64Sub],
+  [op.i32Mul, op.i64Mul, op.f32Mul, op.f64Mul],
+  [undefined, undefined, op.f32Div, op.f64Div],
+];
+const SHIFTS = [[op.i32Shl, op.i64Shl], [op.i32ShrS, op.i64ShrS], [op.i32ShrU, op.i64ShrU]] as const;
+const LOGIC = [[op.i32And, op.i64And], [op.i32Or, op.i64Or], [op.i32Xor, op.i64Xor]] as const;
+/** i2lからi2sまで (0x85-0x93)。[元、先、命令] */
+const CONVERSIONS: readonly (readonly [Kind, Kind, readonly number[]])[] = [
+  ["i", "l", op.i64ExtendI32S], ["i", "f", op.f32ConvertI32S], ["i", "d", op.f64ConvertI32S],
+  ["l", "i", op.i32WrapI64], ["l", "f", op.f32ConvertI64S], ["l", "d", op.f64ConvertI64S],
+  ["f", "i", op.i32TruncSatF32S], ["f", "l", op.i64TruncSatF32S], ["f", "d", op.f64PromoteF32],
+  ["d", "i", op.i32TruncSatF64S], ["d", "l", op.i64TruncSatF64S], ["d", "f", op.f32DemoteF64],
+  ["i", "i", op.i32Extend8S], ["i", "i", [...op.i32Const(0xffff), ...op.i32And]], ["i", "i", op.i32Extend16S],
+];
+/** ifeqからifleまで、if_icmpeqからif_icmpleまでと同じ順 */
+const COMPARISONS = [op.i32Eq, op.i32Ne, op.i32LtS, op.i32GeS, op.i32GtS, op.i32LeS] as const;
+
+const bitsOfFloat = (value: number) => new DataView(Float32Array.of(value).buffer).getUint32(0, true);
+const bitsOfDouble = (value: number) => new DataView(Float64Array.of(value).buffer).getBigUint64(0, true);
+
+const isWide = (kind: Kind) => kind === "l" || kind === "d";
+
+function kindOfVerification(type: VerificationType): Kind | undefined {
+  switch (type.kind) {
+    case "top": return undefined;
+    case "int": return "i";
+    case "long": return "l";
+    case "float": return "f";
+    case "double": return "d";
+    default: return "a";
+  }
+}
+
+/** ブロックの入口での型。localsの添字はJavaのローカル変数の番号 */
+interface State {
+  locals: (Kind | undefined)[];
+  stack: Kind[];
+}
+
+/** longとdoubleは番号を2つ使う */
+function expandLocals(kinds: readonly (Kind | undefined)[]): (Kind | undefined)[] {
+  return kinds.flatMap((kind) => (kind && isWide(kind) ? [kind, undefined] : [kind]));
+}
+
+export function translateMethod(
+  owner: ClassFile,
+  method: Method,
+  linker: Linker,
+  options: { alwaysDispatch?: boolean } = {},
+): TranslatedMethod {
+  return new MethodTranslator(owner, method, linker).translate(options.alwaysDispatch ?? false);
+}
+
+class MethodTranslator {
+  readonly out: number[] = [];
+  readonly #owner: ClassFile;
+  readonly #method: Method;
+  readonly #linker: Linker;
+  readonly #result: string;
+  readonly #params: Kind[];
+  readonly #locals: Bytes[] = [];
+  /** Javaの変数やスタックの位置と型の組から、Wasmのローカル変数の番号へ */
+  readonly #localNumbers = new Map<string, number>();
+  readonly #states = new Map<number, State>();
+  #blocks: Block[] = [];
+  #state: State = { locals: [], stack: [] };
+  /** 今の命令で使った一時変数の数 */
+  #temporaries = 0;
+  /** 入口での残りのスタックの大きさを持つ変数。ほかのメソッドを呼ばなければない */
+  #savedStack: number | undefined;
+
+  constructor(owner: ClassFile, method: Method, linker: Linker) {
+    this.#owner = owner;
+    this.#method = method;
+    this.#linker = linker;
+    const { params, result } = parseDescriptor(method.descriptor);
+    this.#params = params.map(kindOf);
+    this.#result = result;
+  }
+
+  translate(alwaysDispatch: boolean): TranslatedMethod {
+    const code = this.#method.code!;
+    if (code.handlers.length > 0) throw new UnimplementedError("例外の捕捉");
+    if (this.#owner.major < 50) throw new UnimplementedError("StackMapTableを使わない古いclassファイル");
+
+    let slot = 0;
+    this.#params.forEach((kind, i) => {
+      this.#localNumbers.set(`local ${slot} ${kind}`, i);
+      slot += isWide(kind) ? 2 : 1;
+    });
+    this.#blocks = splitBlocks(decode(code.bytes));
+    const callsMethod = this.#blocks.some((b) => b.instructions.some((i) => i.opcode >= 0xb6 && i.opcode <= 0xba));
+    if (callsMethod) this.#savedStack = this.#newLocal("i");
+    for (const frame of code.frames) {
+      this.#states.set(frame.offset, {
+        locals: expandLocals(frame.locals.map(kindOfVerification)),
+        stack: frame.stack.map((type) => {
+          const kind = kindOfVerification(type);
+          if (!kind) throw new VerifyError("スタックにtopがある");
+          return kind;
+        }),
+      });
+    }
+    const entry: State = { locals: expandLocals(this.#params), stack: [] };
+    // 先頭がループの先頭でもあれば、型はStackMapTableに書かれている
+    if (this.#states.has(0)) this.#checkFlow(entry, this.#blocks[0]!);
+    else this.#states.set(0, entry);
+
+    emitControlFlow(
+      this.#blocks,
+      {
+        out: this.out,
+        emit: (block) => this.#emitBlock(this.#blocks[block]!),
+        newLocal: () => this.#newLocal("i"),
+      },
+      alwaysDispatch,
+    );
+    return { locals: this.#locals, body: this.#withStackCheck() };
+  }
+
+  /**
+   * 呼び出しのたびに残りのスタックを減らし、なくなったらStackOverflowErrorにする。
+   * Wasm自身のスタックが尽きると、Javaの例外にできないため
+   */
+  #withStackCheck(): number[] {
+    if (this.#savedStack === undefined) return this.out;
+    const { stackLeft, raise } = this.#linker;
+    const values = this.#params.length + this.#locals.length + this.#method.code!.maxStack;
+    return [
+      ...op.globalGet(stackLeft), ...op.localTee(this.#savedStack),
+      ...op.i32Const(FRAME_BASE + FRAME_VALUE * values), ...op.i32Sub, ...op.globalSet(stackLeft),
+      ...op.globalGet(stackLeft), ...op.i32Const(0), ...op.i32LtS,
+      ...op.ifStart(), ...op.i32Const(RAISE.stackOverflow), ...op.call(raise), ...op.unreachable, ...op.end,
+    ].concat(this.out);
+  }
+
+  #newLocal(kind: Kind): number {
+    this.#locals.push(wasmType[kind]);
+    return this.#params.length + this.#locals.length - 1;
+  }
+
+  #named(name: string, kind: Kind): number {
+    const key = `${name} ${kind}`;
+    let number = this.#localNumbers.get(key);
+    if (number === undefined) this.#localNumbers.set(key, (number = this.#newLocal(kind)));
+    return number;
+  }
+
+  #temporary(kind: Kind): number {
+    return this.#named(`temporary ${this.#temporaries++}`, kind);
+  }
+
+  #emit(...parts: (readonly number[])[]): void {
+    for (const part of parts) for (const byte of part) this.out.push(byte);
+  }
+
+  #push(kind: Kind): void {
+    this.#state.stack.push(kind);
+  }
+
+  #pop(expected: Kind): void {
+    const kind = this.#state.stack.pop();
+    if (kind !== expected) throw new VerifyError(`スタックの型が違う: 期待 ${expected} / 実際 ${kind}`);
+  }
+
+  /** 進む先の型と合うことを確かめる。書かれていなければ、今の型を引き継ぐ */
+  #checkFlow(from: State, to: Block): void {
+    const expected = this.#states.get(to.start);
+    if (!expected) {
+      if (to.isTarget) throw new VerifyError(`分岐先の型がStackMapTableにない: ${to.start}`);
+      this.#states.set(to.start, { locals: [...from.locals], stack: [...from.stack] });
+      return;
+    }
+    const matches =
+      expected.stack.length === from.stack.length &&
+      expected.stack.every((kind, i) => kind === from.stack[i]) &&
+      expected.locals.every((kind, i) => kind === undefined || kind === from.locals[i]);
+    if (!matches) throw new VerifyError(`分岐先の型が合わない: ${to.start}`);
+  }
+
+  #emitBlock(block: Block): void {
+    const entry = this.#states.get(block.start);
+    if (!entry) throw new VerifyError(`型が分からない: ${block.start}`);
+    this.#state = { locals: [...entry.locals], stack: [...entry.stack] };
+    entry.stack.forEach((kind, i) => this.#emit(op.localGet(this.#named(`stack ${i}`, kind))));
+
+    const last = block.instructions.at(-1)!;
+    for (const instruction of block.instructions) {
+      this.#temporaries = 0;
+      if (instruction === last && instruction.targets.length > 0) this.#emitBranch(instruction, block.successors.length);
+      else this.#emitInstruction(instruction);
+    }
+    if (isReturn(last)) return;
+    if (last.targets.length === 0) this.#spill();
+    for (const successor of block.successors) this.#checkFlow(this.#state, this.#blocks[successor]!);
+  }
+
+  /** スタックに残った値を、次のブロックのためにローカル変数へ移す */
+  #spill(): void {
+    for (let i = this.#state.stack.length - 1; i >= 0; i--) {
+      this.#emit(op.localSet(this.#named(`stack ${i}`, this.#state.stack[i]!)));
+    }
+  }
+
+  #emitBranch(instruction: Instruction, successors: number): void {
+    const { opcode } = instruction;
+    if (isSwitch(instruction)) {
+      this.#pop("i");
+      if (successors === 1) this.#emit(op.drop);
+      else this.#emitSwitchKey(instruction);
+    } else if (opcode >= 0x99 && opcode <= 0x9e) {
+      this.#pop("i");
+      this.#emit(op.i32Const(0), COMPARISONS[opcode - 0x99]!);
+    } else if (opcode >= 0x9f && opcode <= 0xa4) {
+      this.#pop("i");
+      this.#pop("i");
+      this.#emit(COMPARISONS[opcode - 0x9f]!);
+    } else if (opcode === 0xc6 || opcode === 0xc7) {
+      this.#pop("a");
+      this.#emit(op.refIsNull, opcode === 0xc7 ? op.i32Eqz : []);
+    } else if (opcode !== 0xa7 && opcode !== 0xc8) throw new UnimplementedError(describeOpcode(opcode));
+
+    if (successors === 1 || this.#state.stack.length === 0) this.#spill();
+    else {
+      const condition = this.#temporary("i");
+      this.#emit(op.localSet(condition));
+      this.#spill();
+      this.#emit(op.localGet(condition));
+    }
+  }
+
+  /** switchの値を、行き先の番号に変える */
+  #emitSwitchKey({ keys }: Instruction): void {
+    if (keys.some((key, i) => i > 0 && key <= keys[i - 1]!)) throw new VerifyError("switchの値が小さい順に並んでいない");
+    if (keys.length === 1) {
+      // 行き先が2つなら、先頭のdefaultへ進む条件を残す
+      this.#emit(op.i32Const(keys[0]!), op.i32Ne);
+      return;
+    }
+    const key = this.#temporary("i");
+    this.#emit(op.localSet(key));
+    this.#searchKey(key, keys, 0, keys.length);
+  }
+
+  /** 続いた値は引き算で、離れた値は二分探索で番号にする */
+  #searchKey(key: number, keys: readonly number[], from: number, to: number): void {
+    const first = keys[from]!;
+    if (keys[to - 1]! - first === to - 1 - from) {
+      // 範囲外は0 (default) にする
+      this.#emit(
+        op.localGet(key), op.i32Const(first), op.i32Sub, op.i32Const(from + 1), op.i32Add,
+        op.i32Const(0),
+        op.localGet(key), op.i32Const(first), op.i32GeS,
+        op.localGet(key), op.i32Const(keys[to - 1]!), op.i32LeS,
+        op.i32And, op.select,
+      );
+      return;
+    }
+    const middle = (from + to) >> 1;
+    this.#emit(op.localGet(key), op.i32Const(keys[middle]!), op.i32LtS, op.ifStart(t.i32));
+    this.#searchKey(key, keys, from, middle);
+    this.#emit(op.else);
+    this.#searchKey(key, keys, middle, to);
+    this.#emit(op.end);
+  }
+
+  #emitInstruction(instruction: Instruction): void {
+    const { opcode, operand } = instruction;
+    if (opcode === 0x00) return;
+    if (opcode <= 0x14) this.#emitConstant(opcode, operand);
+    else if (opcode <= 0x19) this.#load(operand, KINDS[opcode - 0x15]!);
+    else if (opcode <= 0x2d) this.#load((opcode - 0x1a) & 3, KINDS[(opcode - 0x1a) >> 2]!);
+    else if (opcode >= 0x36 && opcode <= 0x3a) this.#store(operand, KINDS[opcode - 0x36]!);
+    else if (opcode >= 0x3b && opcode <= 0x4e) this.#store((opcode - 0x3b) & 3, KINDS[(opcode - 0x3b) >> 2]!);
+    else if (opcode >= 0x57 && opcode <= 0x5f) this.#emitStackOperation(opcode);
+    else if (opcode >= 0x60 && opcode <= 0x77) this.#emitArithmetic((opcode - 0x60) >> 2, KINDS[opcode & 3]!);
+    else if (opcode >= 0x78 && opcode <= 0x83) this.#emitBitwise(opcode);
+    else if (opcode === 0x84) {
+      this.#load(operand, "i");
+      this.#emit(op.i32Const(instruction.increment), op.i32Add);
+      this.#store(operand, "i");
+    } else if (opcode >= 0x85 && opcode <= 0x93) {
+      const [from, to, bytes] = CONVERSIONS[opcode - 0x85]!;
+      this.#pop(from);
+      this.#emit(bytes);
+      this.#push(to);
+    } else if (opcode >= 0x94 && opcode <= 0x98) this.#emitCompare(opcode);
+    else if (isReturn(instruction)) this.#emitReturn(opcode);
+    else if (opcode === 0xb8) this.#invokeStatic(this.#owner.constants.member(operand));
+    else throw new UnimplementedError(describeOpcode(opcode));
+  }
+
+  #emitConstant(opcode: number, operand: number): void {
+    const constant = (kind: Kind, bytes: readonly number[]) => {
+      this.#emit(bytes);
+      this.#push(kind);
+    };
+    if (opcode === 0x01) constant("a", op.refNullAny);
+    else if (opcode <= 0x08) constant("i", op.i32Const(opcode - 0x03));
+    else if (opcode <= 0x0a) constant("l", op.i64Const(BigInt(opcode - 0x09)));
+    else if (opcode <= 0x0d) constant("f", op.f32Const(bitsOfFloat(opcode - 0x0b)));
+    else if (opcode <= 0x0f) constant("d", op.f64Const(bitsOfDouble(opcode - 0x0e)));
+    else if (opcode <= 0x11) constant("i", op.i32Const(operand));
+    else {
+      const entry = this.#owner.constants.get(operand);
+      switch (entry.tag) {
+        case "int": return constant("i", op.i32Const(entry.value));
+        case "long": return constant("l", op.i64Const(entry.value));
+        case "float": return constant("f", op.f32Const(entry.bits));
+        case "double": return constant("d", op.f64Const(entry.bits));
+        default: throw new UnimplementedError(`${entry.tag}の定数`);
+      }
+    }
+  }
+
+  #load(slot: number, kind: Kind): void {
+    if (this.#state.locals[slot] !== kind) throw new VerifyError(`ローカル変数${slot}の型が違う`);
+    this.#emit(op.localGet(this.#named(`local ${slot}`, kind)));
+    this.#push(kind);
+  }
+
+  #store(slot: number, kind: Kind): void {
+    this.#pop(kind);
+    this.#emit(op.localSet(this.#named(`local ${slot}`, kind)));
+    const { locals } = this.#state;
+    // longかdoubleの後半を上書きすると、前半も使えなくなる
+    const before = locals[slot - 1];
+    if (before && isWide(before)) locals[slot - 1] = undefined;
+    locals[slot] = kind;
+    if (isWide(kind)) locals[slot + 1] = undefined;
+  }
+
+  /** スタックの上から、指定した大きさだけ一時変数に取る。longとdoubleの大きさは2 */
+  #take(size: number): { kind: Kind; local: number }[] {
+    const taken: { kind: Kind; local: number }[] = [];
+    while (size > 0) {
+      const kind = this.#state.stack.pop();
+      if (!kind) throw new VerifyError("スタックが足りない");
+      const local = this.#temporary(kind);
+      this.#emit(op.localSet(local));
+      taken.unshift({ kind, local });
+      size -= isWide(kind) ? 2 : 1;
+    }
+    if (size < 0) throw new VerifyError("longかdoubleの途中で分けようとした");
+    return taken;
+  }
+
+  #give(...groups: { kind: Kind; local: number }[][]): void {
+    for (const { kind, local } of groups.flat()) {
+      this.#emit(op.localGet(local));
+      this.#push(kind);
+    }
+  }
+
+  #emitStackOperation(opcode: number): void {
+    switch (opcode) {
+      case 0x57: this.#take(1); return; // pop
+      case 0x58: this.#take(2); return; // pop2
+      case 0x5f: { // swap
+        const top = this.#take(1);
+        this.#give(top, this.#take(1));
+        return;
+      }
+    }
+    // dup、dup_x1、dup_x2、dup2、dup2_x1、dup2_x2
+    const copied = this.#take(opcode <= 0x5b ? 1 : 2);
+    const under = (opcode - 0x59) % 3;
+    const skipped = under === 0 ? [] : this.#take(under);
+    this.#give(copied, skipped, copied);
+  }
+
+  /** add、sub、mul、div、rem、negの順 */
+  #emitArithmetic(operation: number, kind: Kind): void {
+    this.#pop(kind);
+    if (operation === 5) {
+      if (kind === "f") this.#emit(op.f32Neg);
+      else if (kind === "d") this.#emit(op.f64Neg);
+      else {
+        const value = this.#temporary(kind);
+        this.#emit(op.localSet(value));
+        if (kind === "i") this.#emit(op.i32Const(0), op.localGet(value), op.i32Sub);
+        else this.#emit(op.i64Const(0n), op.localGet(value), op.i64Sub);
+      }
+      this.#push(kind);
+      return;
+    }
+    this.#pop(kind);
+    const simple = ARITHMETIC[operation]?.[KINDS.indexOf(kind)];
+    if (simple) this.#emit(simple);
+    else if (kind === "i" || kind === "l") this.#emitIntegerDivision(operation === 3, kind);
+    else if (kind === "d") this.#emit(op.call(this.#linker.remainder));
+    else {
+      // floatの剰余はdoubleで正確に求まり、結果もfloatで正確に表せる
+      const divisor = this.#temporary("f");
+      this.#emit(op.localSet(divisor), op.f64PromoteF32, op.localGet(divisor), op.f64PromoteF32);
+      this.#emit(op.call(this.#linker.remainder), op.f32DemoteF64);
+    }
+    this.#push(kind);
+  }
+
+  /** Wasmの除算は、0で割るときと最小値を-1で割るときにトラップするので、先に調べる */
+  #emitIntegerDivision(isDivision: boolean, kind: "i" | "l"): void {
+    const [dividend, divisor] = [this.#temporary(kind), this.#temporary(kind)];
+    const int = kind === "i";
+    this.#emit(
+      op.localSet(divisor), op.localSet(dividend),
+      op.localGet(divisor), int ? op.i32Eqz : op.i64Eqz,
+      op.ifStart(), op.i32Const(RAISE.arithmetic), op.call(this.#linker.raise), op.unreachable, op.end,
+    );
+    const operands = [...op.localGet(dividend), ...op.localGet(divisor)];
+    // 剰余は、最小値を-1で割ってもトラップせずに0になる
+    if (!isDivision) return this.#emit(operands, int ? op.i32RemS : op.i64RemS);
+    this.#emit(
+      op.localGet(divisor), int ? op.i32Const(-1) : op.i64Const(-1n), int ? op.i32Eq : op.i64Eq,
+      op.ifStart(wasmType[kind]),
+      int ? op.i32Const(0) : op.i64Const(0n), op.localGet(dividend), int ? op.i32Sub : op.i64Sub,
+      op.else,
+      operands, int ? op.i32DivS : op.i64DivS,
+      op.end,
+    );
+  }
+
+  #emitBitwise(opcode: number): void {
+    const long = (opcode & 1) as 0 | 1;
+    const kind = long ? "l" : "i";
+    if (opcode <= 0x7d) {
+      // シフトの量は、longでもint。上位のビットはWasmでもJavaと同じように無視される
+      this.#pop("i");
+      if (long) this.#emit(op.i64ExtendI32U);
+      this.#pop(kind);
+      this.#emit(SHIFTS[(opcode - 0x78) >> 1]![long]);
+    } else {
+      this.#pop(kind);
+      this.#pop(kind);
+      this.#emit(LOGIC[(opcode - 0x7e) >> 1]![long]);
+    }
+    this.#push(kind);
+  }
+
+  /** 大きければ1、等しければ0、小さければ-1。NaNは、末尾がlの命令なら-1、gなら1 */
+  #emitCompare(opcode: number): void {
+    const kind: Kind = opcode === 0x94 ? "l" : opcode <= 0x96 ? "f" : "d";
+    this.#pop(kind);
+    this.#pop(kind);
+    const [a, b] = [this.#temporary(kind), this.#temporary(kind)];
+    const operands = [...op.localGet(a), ...op.localGet(b)];
+    this.#emit(op.localSet(b), op.localSet(a));
+    if (kind === "l") this.#emit(operands, op.i64GtS, operands, op.i64LtS, op.i32Sub);
+    else {
+      const [lt, gt, le, ge] =
+        kind === "f" ? [op.f32Lt, op.f32Gt, op.f32Le, op.f32Ge] : [op.f64Lt, op.f64Gt, op.f64Le, op.f64Ge];
+      const nanIsLess = opcode === 0x95 || opcode === 0x97;
+      if (nanIsLess) this.#emit(operands, gt, operands, ge, op.i32Eqz, op.i32Sub);
+      else this.#emit(operands, le, op.i32Eqz, operands, lt, op.i32Sub);
+    }
+    this.#push("i");
+  }
+
+  #emitReturn(opcode: number): void {
+    if (opcode !== 0xb1) {
+      const kind = KINDS[opcode - 0xac]!;
+      if (this.#result === "V" || kindOf(this.#result) !== kind) throw new VerifyError("戻り値の型が違う");
+      this.#pop(kind);
+      // 幅の狭い型は、戻るときに切り詰める (JVM仕様のireturn)
+      if (this.#result === "Z") this.#emit(op.i32Const(1), op.i32And);
+      else if (this.#result === "B") this.#emit(op.i32Extend8S);
+      else if (this.#result === "S") this.#emit(op.i32Extend16S);
+      else if (this.#result === "C") this.#emit(op.i32Const(0xffff), op.i32And);
+    } else if (this.#result !== "V") throw new VerifyError("戻り値がない");
+    if (this.#savedStack !== undefined) {
+      this.#emit(op.localGet(this.#savedStack), op.globalSet(this.#linker.stackLeft));
+    }
+    this.#emit(op.return);
+  }
+
+  #invokeStatic(target: MemberRef): void {
+    const { params, result } = parseDescriptor(target.descriptor);
+    for (const param of params.toReversed()) this.#pop(kindOf(param));
+    this.#emit(this.#linker.invokeStatic(target));
+    if (result !== "V") this.#push(kindOf(result));
+  }
+}
+
+const describeOpcode = (opcode: number) => `命令0x${opcode.toString(16).padStart(2, "0")}`;

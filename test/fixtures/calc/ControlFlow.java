@@ -9,9 +9,10 @@ public class ControlFlow {
                 if (j-- <= 0) break;
                 if (sum > 100_000) return sum;
             }
+            int k = i;
             do {
-                sum ^= i;
-            } while ((sum & 1) != 0 && sum-- > 0);
+                sum ^= k;
+            } while ((k >>= 1) != 0 && sum-- > 0);
         }
         return sum;
     }

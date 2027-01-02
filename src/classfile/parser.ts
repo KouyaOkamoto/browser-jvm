@@ -72,7 +72,9 @@ export interface ClassFile {
   constants: ConstantPool;
 }
 
+export const ACC_PRIVATE = 0x0002;
 export const ACC_STATIC = 0x0008;
+export const ACC_SYNCHRONIZED = 0x0020;
 export const ACC_NATIVE = 0x0100;
 
 const MAX_MAJOR = 69;

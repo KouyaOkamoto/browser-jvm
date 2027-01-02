@@ -41,3 +41,21 @@ class OverflowMutual {
         TestOutput.print(a(0));
     }
 }
+
+/** 何度も呼んで、エンジンが最適化した後にスタックを使い切る。 */
+class OverflowHot {
+    static int many(int n) {
+        int a = n, b = n + 1, c = n + 2, d = n + 3, e = n + 4, f = n + 5, g = n + 6, h = n + 7;
+        int i = n + 8, j = n + 9, k = n + 10, l = n + 11, m = n + 12, o = n + 13, p = n + 14, q = n + 15;
+        if (n == 0) return 0;
+        int z = many(n - 1);
+        return a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + z;
+    }
+
+    public static void main(String[] args) {
+        int sum = 0;
+        for (int i = 0; i < 100_000; i++) sum += many(100);
+        TestOutput.print(sum);
+        TestOutput.print(many(-1));
+    }
+}

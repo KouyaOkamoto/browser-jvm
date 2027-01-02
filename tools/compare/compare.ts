@@ -12,6 +12,17 @@ export interface Program {
   classPath: string;
   mainClass: string;
   args: string[];
+  support?: Support;
+}
+
+/** nativeメソッドを持つテスト用のクラス。本物のJavaと自作JVMで、実装だけが違う */
+export interface Support {
+  /** nativeメソッドとして宣言したclassファイルのディレクトリ */
+  nativeClasses: string;
+  /** 同じクラスをJavaで実装したclassファイルのディレクトリ */
+  javaClasses: string;
+  /** nativeメソッドを実装したTypeScriptのファイル */
+  natives: string;
 }
 
 export interface Uncaught {
@@ -64,7 +75,7 @@ export const javaTarget: Target = {
     "-Dstdout.encoding=UTF-8",
     "-Dstderr.encoding=UTF-8",
     "-cp",
-    program.classPath,
+    program.support ? `${program.support.javaClasses}:${program.classPath}` : program.classPath,
     program.mainClass,
     ...program.args,
   ],
@@ -76,8 +87,9 @@ export const browserJvmTarget: Target = {
   command: (program) => [
     process.execPath,
     join(root, "src/jvm/main.ts"),
+    ...(program.support ? ["--natives", program.support.natives] : []),
     "-cp",
-    program.classPath,
+    program.support ? `${program.support.nativeClasses}:${program.classPath}` : program.classPath,
     program.mainClass,
     ...program.args,
   ],
@@ -92,8 +104,9 @@ const childEnv = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-export function compileJava(sources: string[], outDir: string): void {
-  execFileSync(jdk("javac"), ["--release", "25", "-encoding", "UTF-8", "-d", outDir, ...sources], {
+export function compileJava(sources: string[], outDir: string, classPath: string[] = []): void {
+  const options = ["--release", "25", "-encoding", "UTF-8", "-cp", classPath.join(":"), "-d", outDir];
+  execFileSync(jdk("javac"), [...options, ...sources], {
     env: childEnv(),
     stdio: ["ignore", "inherit", "inherit"],
   });
