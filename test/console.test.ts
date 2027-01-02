@@ -70,6 +70,9 @@ test("スレッドが要るシャットダウンフックは、黙って飛ば�
   assert.equal(run.stdout.toString("utf8"), "mainの終わり\n");
   assert.equal(run.exitCode, 70);
   assert.equal(run.problem, "未実装: java.lang.Thread.start0");
+  // 標準ライブラリの中で落ちても、呼び出し元が分かる
+  assert.match(run.stderr, /未実装: java\.lang\.Thread\.start0: /);
+  assert.match(run.stderr, /\n\tat java\.base\/java\.lang\.Thread\.start\(Thread\.java:\d+\)\n\tat java\.base\/java\.lang\.ApplicationShutdownHooks\./);
 });
 
 test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
