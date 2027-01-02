@@ -124,6 +124,40 @@ test("例外を記録できなければ、一致にせず比較できないエ�
   await assert.rejects(compare(p, javaTarget, javaTarget), /記録に失敗/);
 });
 
+test("printStackTraceを上書きした例外で初期化に失敗しても記録する", async () => {
+  const run = await runTarget(javaTarget, program("InitOverride"));
+  assert.deepEqual(run.uncaught, [
+    { thread: "main", throwable: [{ class: "InitOverride$Broken", message: "o" }] },
+  ]);
+  assert.equal((await compare(program("InitOverride"), javaTarget, fake("", 1, [exit(1)]))).verdict, "mismatch");
+});
+
+test("mainが失敗したのに例外の記録がなければ、比較できないエラーにする", async () => {
+  await assert.rejects(
+    compare(program("InitOverrideSilent"), javaTarget, fake("", 1, [exit(1)])),
+    /記録/,
+  );
+});
+
+test("メモリを使い切って失敗しても、誤って一致にしない", async () => {
+  const smallHeap: Target = {
+    ...javaTarget,
+    command: (p, recordPath) => javaTarget.command(p, recordPath).toSpliced(1, 0, "-Xmx40m"),
+  };
+  for (const mainClass of ["OutOfMemory", "OutOfMemory$AtInit"]) {
+    const verdict = await compare(program(mainClass), smallHeap, fake("", 1, [exit(1)])).then(
+      (result) => result.verdict,
+      (error) => String(error),
+    );
+    assert.match(verdict, /mismatch|記録/, mainClass);
+  }
+});
+
+test("起動の失敗に似たメッセージを出すだけのプログラムは、比較できる", async () => {
+  const p = program("LauncherLikeMessage");
+  assert.equal((await compare(p, javaTarget, fake("", 1, [exit(1)]))).verdict, "match");
+});
+
 test("複数のスレッドが例外を投げる順番の違いは、不一致にしない", async () => {
   const uncaught = (id: number) => ({
     type: "uncaught",
