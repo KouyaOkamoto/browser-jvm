@@ -59,7 +59,6 @@ test("終わらない再帰は、1段の大きさによらずStackOverflowError�
 test("未実装の機能は、メソッド名つきのエラーで落ちる", async () => {
   const cases = {
     UsesNative: ["UsesNative.missing", ""],
-    UsesLambda: ["UsesLambda.main", ""],
   };
   for (const [name, [method, stdout]] of Object.entries(cases)) {
     const run = await runTarget(browserJvmTarget, program(name));
@@ -68,7 +67,7 @@ test("未実装の機能は、メソッド名つきのエラーで落ちる", as
 });
 
 test("標準ライブラリの呼び出し、クラスの初期化、例外の捕捉が本物と一致する", async () => {
-  for (const name of ["UsesLibrary", "UsesInitializer", "UsesCatch"]) await assertMatches(name);
+  for (const name of ["UsesLibrary", "UsesInitializer", "UsesCatch", "UsesLambda"]) await assertMatches(name);
 });
 
 test("構造化できない制御フローも、本物と一致する", async () => {

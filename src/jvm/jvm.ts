@@ -19,6 +19,7 @@ import {
 import {
   ALLOCATE,
   exportName,
+  INLINE_NATIVES,
   INTRINSICS,
   STATICS,
   STRING_CONSTANTS,
@@ -32,9 +33,11 @@ import { RAISE, UnimplementedError } from "../translate/method.ts";
 import { describeNull } from "../translate/null-message.ts";
 import { elementOf } from "../translate/types.ts";
 import { createHeap, type ClassInfo, type JavaFunction, type JavaObject } from "./heap.ts";
-import { baseNatives, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
-import { call, Running, Thrown, type Reference, type Task } from "./tasks.ts";
-import { captureFrames, describeFrame, lineOf, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
+import { Invoker } from "./invoke.ts";
+import { Linkage } from "./method-handles.ts";
+import { baseNatives, external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
+import { call, isTask, Running, Thrown, type Reference, type Task } from "./tasks.ts";
+import { captureFrames, describeFrame, isHidden, isHiddenMethod, lineOf, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
 
 export type { NativeAccess, Natives };
 
@@ -101,6 +104,13 @@ export class UnimplementedCall extends Error {
   }
 }
 
+/** 定数や呼び出しの結び付けに失敗したときの例外 */
+interface LinkFailure {
+  class: string;
+  message: string | null;
+  cause?: { class: string; message: string | null };
+}
+
 /** メソッドと、それを宣言したクラス */
 interface Declared {
   owner: LoadedClass;
@@ -146,9 +156,6 @@ const THREAD = "java/lang/Thread";
 
 const isStatic = (method: Method) => (method.flags & ACC_STATIC) !== 0;
 const isInterface = (loaded: LoadedClass) => (loaded.file!.flags & ACC_INTERFACE) !== 0;
-const isTask = (value: unknown): value is Task<unknown> =>
-  value !== null && typeof value === "object" && typeof (value as Partial<Task<unknown>>).next === "function";
-const externalName = (name: string) => name.replaceAll("/", ".");
 const packageOf = (name: string) => name.slice(0, name.lastIndexOf("/") + 1);
 /** 配列の名前から、要素のクラスの名前を求める。要素が数値ならundefined */
 const componentOf = (array: string) =>
@@ -170,6 +177,17 @@ export class Jvm {
   readonly #mirrored = new WeakMap<JavaObject, LoadedClass>();
   /** Throwable.backtraceに入れたオブジェクトから、スタックトレースへの対応 */
   readonly #traces = new WeakMap<JavaObject, Frame<LoadedClass>[]>();
+  /** トレースに出さないメソッドの中で投げられた例外の、Throwable.backtrace */
+  readonly #thrownInHidden = new WeakSet<JavaObject>();
+  readonly #linkage: Linkage;
+  /** メソッドハンドルの呼び出し先。heap.tsのsetTargetに渡した番号が添字 */
+  readonly #targets: Declared[] = [];
+  readonly #invoker = new Invoker();
+  /** 起動の後に作られたモジュールのパッケージ。キーは、アプリのクラスローダーのものかと、パッケージの名前 */
+  readonly #packageModules = new Map<string, JavaObject>();
+  #hiddenClasses = 0;
+  /** Javaのコードがその場で作ったクラス。同じ名前でも、JVMごとに中身が違いうる */
+  readonly #generated = new Set<string>();
   readonly #accessors = new Map<string, FieldAccessor>();
   readonly #cloners = new Map<string, JavaFunction>();
   #mainThread: JavaObject | undefined;
@@ -186,6 +204,7 @@ export class Jvm {
     this.#options = options;
     this.#baseClasses = options.baseClassCache ?? createBaseClassCache();
     const access = this.#nativeAccess();
+    this.#linkage = new Linkage(access);
     this.#natives = { ...baseNatives(access), ...options.natives?.(access) };
   }
 
@@ -229,6 +248,8 @@ export class Jvm {
     const RUNNABLE = 5; // JVM TIの定義 (ALIVE + RUNNABLE)
     const holder = this.#field(THREAD, "holder", "Ljava/lang/Thread$FieldHolder;").get(this.#mainThread) as JavaObject;
     this.#field("java/lang/Thread$FieldHolder", "threadStatus", "I").set(holder, RUNNABLE);
+    // リフレクションの準備は、本物もここで済ませる。ReflectionFactoryは、AccessibleObjectの初期化が済んでいる前提で作られている
+    yield* this.#initialize(this.#link("java/lang/reflect/Method", "<clinit>"));
     yield* this.#initialize(this.#link("java/lang/ref/Finalizer", "<clinit>"));
     yield call(this.#link("java/lang/System", "initPhase1").exports["initPhase1()V"] as JavaFunction, "V");
     const failure = yield call(this.#link("java/lang/System", "initPhase2").exports["initPhase2(ZZ)I"] as JavaFunction, "i", 1, 1);
@@ -253,9 +274,10 @@ export class Jvm {
     const element = name.startsWith("[") ? /^\[+L(.*);$/.exec(name)?.[1] : name;
     const isApplication = element !== undefined && this.#files.get(element)?.isBase === false;
     const loader = isApplication ? this.#appLoader : null;
-    const module = isApplication
+    const added = element && this.#packageModules.get(`${isApplication} ${packageOf(element)}`);
+    const module = added || (isApplication
       ? loader && this.#field("java/lang/ClassLoader", "unnamedModule", "Ljava/lang/Module;").get(loader)
-      : this.#baseModule;
+      : this.#baseModule);
     this.#field(CLASS, "classLoader", "Ljava/lang/ClassLoader;").set(mirror, loader);
     this.#field(CLASS, "module", "Ljava/lang/Module;").set(mirror, module);
   }
@@ -270,7 +292,7 @@ export class Jvm {
       .flatMap(({ name, file }) =>
         (file?.methods ?? []).filter(({ flags }) => flags & ACC_NATIVE).map((method) => `${name}.${exportName(method)}`),
       )
-      .filter((key) => !this.#natives[key] && !INTRINSICS[key])
+      .filter((key) => !this.#natives[key] && !INTRINSICS[key] && !INLINE_NATIVES.includes(key))
       .sort();
   }
 
@@ -324,7 +346,7 @@ export class Jvm {
     const chain: ThrowableDescription[] = [];
     for (let each: Reference = thrown; each; each = yield this.#virtualCall(each, "getCause", "()Ljava/lang/Throwable;")) {
       const message: Reference = yield this.#virtualCall(each, "getMessage", "()Ljava/lang/String;");
-      const description: ThrowableDescription = { class: externalName(this.#classOf(each).name), message: this.#text(message) };
+      const description: ThrowableDescription = { class: external(this.#classOf(each).name), message: this.#text(message) };
       chain.push(description);
       if (seen.has(each)) {
         description.repeated = true;
@@ -354,7 +376,7 @@ export class Jvm {
   *#initialize(loaded: LoadedClass): Task<void> {
     if (loaded.state === "initialized" || loaded.state === "initializing") return;
     if (loaded.state === "failed") {
-      const error = yield* this.#newThrowable("java/lang/NoClassDefFoundError", `Could not initialize class ${externalName(loaded.name)}`);
+      const error = yield* this.#newThrowable("java/lang/NoClassDefFoundError", `Could not initialize class ${external(loaded.name)}`);
       const { owner, method } = this.#findMethod(this.#link(THROWABLE, "<clinit>"), "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;")!;
       yield call(this.#functionOf({ owner, method })!, "a", error, loaded.failure!);
       throw new Thrown(error);
@@ -385,7 +407,7 @@ export class Jvm {
   /** 後でNoClassDefFoundErrorの原因にする例外。もとの例外のクラス、メッセージ、スタックトレースを写す */
   *#recordFailure(thrown: JavaObject): Task<JavaObject> {
     const message = this.#text(this.#field(THROWABLE, "detailMessage", "Ljava/lang/String;").get(thrown) as Reference);
-    const cause = externalName(this.#classOf(thrown).name) + (message === null ? "" : `: ${message}`);
+    const cause = external(this.#classOf(thrown).name) + (message === null ? "" : `: ${message}`);
     const record = yield* this.#newThrowable("java/lang/ExceptionInInitializerError", `Exception ${cause} [in thread "main"]`);
     for (const [name, descriptor] of [["backtrace", "Ljava/lang/Object;"], ["depth", "I"]] as const) {
       const { get, set } = this.#field(THROWABLE, name, descriptor);
@@ -555,9 +577,10 @@ export class Jvm {
     // 例外を作っている途中のメソッドは、本物のトレースにも出ない
     let first = frames.findIndex(({ method }) => method.name !== "fillInStackTrace");
     while (frames[first]?.method.name === "<init>" && frames[first]!.owner.ancestors.has(THROWABLE)) first++;
-    const trace = first < 0 ? [] : frames.slice(first, first + MAX_FRAMES);
+    const trace = first < 0 ? [] : frames.slice(first).filter((frame) => !isHidden(frame)).slice(0, MAX_FRAMES);
     const backtrace = (this.#link("java/lang/Object", "<init>").exports[ALLOCATE] as JavaFunction)() as JavaObject;
     this.#traces.set(backtrace, trace);
+    if (frames.slice(first, first + 1).some(isHidden)) this.#thrownInHidden.add(backtrace);
     this.#field(THROWABLE, "backtrace", "Ljava/lang/Object;").set(throwable, backtrace);
     this.#field(THROWABLE, "depth", "I").set(throwable, trace.length);
   }
@@ -569,6 +592,15 @@ export class Jvm {
       throwNew: (className, message) => this.#throwNew(className, message),
       classNameOf: (object) => this.#classOf(object).name,
       mirrorOf: (className) => this.#mirrorOf(this.#link(className, "<clinit>")),
+      typeMirror: (descriptor) => {
+        const primitive = descriptor === "V" ? "void" : PRIMITIVES[descriptor];
+        return this.#mirrorOf(primitive ? this.#primitive(primitive) : this.#link(descriptor.replace(/^L(.*);$/, "$1"), "<clinit>"));
+      },
+      descriptorOf: (mirror) => {
+        const { name, file } = this.#mirrored.get(mirror)!;
+        if (file) return `L${name};`;
+        return name.startsWith("[") ? name : name === "void" ? "V" : Object.keys(PRIMITIVES).find((key) => PRIMITIVES[key] === name)!;
+      },
       primitiveMirror: (name) => this.#mirrorOf(this.#primitive(name)),
       mirroredName: (mirror) => this.#mirrored.get(mirror)!.name,
       isSubclass: (from, to) => this.#isSubclass(from, to),
@@ -580,6 +612,25 @@ export class Jvm {
       setStatic: (className, name, descriptor, value) => this.#field(className, name, descriptor).set(null, value),
       getField: (object, className, name, descriptor) => this.#field(className, name, descriptor).get(object),
       findField: (className, name, descriptor) => findField((each) => this.#find(each), { className, name, descriptor, isInterface: false }),
+      findMethod: (className, name, descriptor) => {
+        const found = this.#findMethod(this.#link(className, name), name, descriptor);
+        return found && { owner: found.owner.file!, method: found.method };
+      },
+      setTarget: (resolved, owner, method, virtualClass) => {
+        const declared = { owner: this.#link(owner, method.name), method };
+        const slot = virtualClass === undefined ? -1 : this.#slotOf(this.#link(virtualClass, method.name), declared);
+        this.#heap.setTarget(resolved, this.#functionOf(declared) ?? null, slot, this.#targets.push(declared) - 1);
+      },
+      targetMethod: (resolved) => this.#heap.targetMethod(resolved),
+      defineHiddenClass: (bytes, host, isNestmate) => this.#defineHiddenClass(bytes, host, isNestmate),
+      defineClass: (bytes, isBase) => this.#defineClass(bytes, isBase),
+      construct: (className, descriptor, ...args) => this.#newObject(className, descriptor, ...args),
+      invokeAny: (...args) => this.#invoker.invoke(...args),
+      selectMethod: (className, method, receiver) => {
+        const declared = { owner: this.#link(className, method.name), method };
+        return receiver ? this.#lookup(declared, this.#classOf(receiver)) : this.#functionOf(declared)!;
+      },
+      describeModules: (a, b) => this.#describeModules(a, b),
       accessField: (className, field) => this.#field(className, field.name, field.descriptor),
       element: (array, index) => this.#heap.getElement(elementOf(this.#classOf(array).name.slice(1)), array, index),
       setElement: (array, index, value) => this.#heap.setElement(elementOf(this.#classOf(array).name.slice(1)), array, index, value),
@@ -588,6 +639,11 @@ export class Jvm {
       cloneObject: (object) => this.#cloneObject(object),
       invoke: function* (this: Jvm, object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference> {
         return yield this.#virtualCall(object, name, descriptor, ...args);
+      }.bind(this),
+      invokeStatic: function* (this: Jvm, className: string, name: string, descriptor: string, ...args: (Reference | number)[]): Task<Reference> {
+        const loaded = this.#link(className, name);
+        yield* this.#initialize(loaded);
+        return yield call(loaded.exports[name + descriptor] as JavaFunction, "a", ...args);
       }.bind(this),
       initialize: (className) => this.#initialize(this.#link(className, "<clinit>")),
       isInitialized: (className) => this.#link(className, "<clinit>").state === "initialized",
@@ -599,7 +655,7 @@ export class Jvm {
         return exists;
       },
       allocate: (className) => (this.#link(className, "<init>").exports[ALLOCATE] as JavaFunction)() as JavaObject,
-      callers: () => captureFrames(this.#classesByModule).map(({ owner }) => owner.name),
+      callers: () => captureFrames(this.#classesByModule).filter((frame) => !isHiddenMethod(frame)).map(({ owner }) => owner.name),
       currentThread: () => this.#mainThread!,
       isBooted: () => this.#isBooted,
       properties: this.#options.properties ?? {},
@@ -611,11 +667,14 @@ export class Jvm {
         this.#baseModule = module;
         this.#placeMirrors();
       },
+      addPackages: (module, isApplication, names) => {
+        for (const name of names) this.#packageModules.set(`${isApplication} ${name}/`, module);
+      },
       appLoader: () => this.#appLoader,
       moduleVersions: new Map(),
       isBase: (className) => this.#parse(className) !== undefined && this.#isBase(className),
       unimplemented: (className, method, reason) => {
-        throw new UnimplementedCall(className, method, reason);
+        throw withFullStack(() => new UnimplementedCall(className, method, reason));
       },
       fillInStackTrace: (throwable) => this.#fillInStackTrace(throwable),
       framesOf: (backtrace) =>
@@ -626,6 +685,9 @@ export class Jvm {
           line: frame.method.flags & ACC_NATIVE ? "native" : lineOf(frame),
         })),
       describeNull: (throwable) => {
+        const backtrace = this.#field(THROWABLE, "backtrace", "Ljava/lang/Object;").get(throwable) as Reference;
+        // 先頭のフレームは、例外を投げた場所ではない
+        if (backtrace && this.#thrownInHidden.has(backtrace)) return undefined;
         const frame = this.#framesOf(throwable)[0];
         return frame?.method.code && describeNull(frame.owner.file!, frame.method, frame.at);
       },
@@ -662,6 +724,32 @@ export class Jvm {
     return file;
   }
 
+  /** 名前で探せないクラスを作る。JVMの中では、classファイルの名前に使えない文字を挟んだ、重ならない名前で区別する */
+  #defineHiddenClass(bytes: Uint8Array, host: string, isNestmate: boolean): string {
+    const file = parseClass(bytes, `.0x${(++this.#hiddenClasses).toString(16).padStart(16, "0")}`);
+    if (isNestmate) file.nestHost = this.#find(host).nestHost ?? host;
+    return this.#addGenerated(file, this.#isBase(host));
+  }
+
+  /** isBaseは、ブートストラップクラスローダーに定義するか。そうでなければ、アプリのクラスローダー */
+  *#defineClass(bytes: Uint8Array, isBase: boolean): Task<string> {
+    const file = parseClass(bytes);
+    if (this.#parse(file.name)) {
+      const loader = isBase ? "'bootstrap'" : "'app'";
+      yield* this.#throwNew(
+        "java/lang/LinkageError", `loader ${loader} attempted duplicate class definition for ${external(file.name)}.`,
+      );
+    }
+    return this.#addGenerated(file, isBase);
+  }
+
+  #addGenerated(file: ClassFile, isBase: boolean): string {
+    this.#generated.add(file.name);
+    this.#files.set(file.name, { file, isBase });
+    this.#link(file.name, "<clinit>");
+    return file.name;
+  }
+
   /** callerは、見つからないときのエラーに書くメソッドの名前 */
   #link(name: string, caller: string): LoadedClass {
     const known = this.#classes.get(name);
@@ -691,12 +779,13 @@ export class Jvm {
   }
 
   #compile(file: ClassFile): CompiledClass {
-    const cached = this.#isBase(file.name) ? this.#baseClasses.modules.get(file.name) : undefined;
+    const isShared = this.#isBase(file.name) && !this.#generated.has(file.name);
+    const cached = isShared ? this.#baseClasses.modules.get(file.name) : undefined;
     if (cached) return cached;
     const moduleName = newModuleName();
     const translated = translateClass(file, (each) => this.#find(each), { alwaysDispatch: this.#options.alwaysDispatch, moduleName });
     const compiled = { translated, module: new WebAssembly.Module(translated.bytes), moduleName };
-    if (this.#isBase(file.name)) this.#baseClasses.modules.set(file.name, compiled);
+    if (isShared) this.#baseClasses.modules.set(file.name, compiled);
     return compiled;
   }
 
@@ -793,6 +882,53 @@ export class Jvm {
     return undefined;
   }
 
+  /** 仮想メソッドの番号 */
+  #slotOf(loaded: LoadedClass, { owner, method }: Declared): number {
+    return loaded.slots.get(method.flags & ACC_PRIVATE ? `${owner.name}.${exportName(method)}` : exportName(method))!;
+  }
+
+  /** インターフェースのメソッドを、オブジェクトのクラスから探す */
+  #lookup(resolved: Declared, loaded: LoadedClass): JavaFunction {
+    const slot = loaded.slots.get(exportName(resolved.method));
+    const selected = resolved.method.flags & ACC_PRIVATE || slot === undefined ? resolved : loaded.methods[slot]!;
+    const method = this.#functionOf(selected);
+    if (!method) throw new UnimplementedCall(loaded.name, resolved.method.name, "中身のないメソッドの呼び出し");
+    return method;
+  }
+
+  /**
+   * 定数や呼び出しの結び付けが失敗したら、次からは同じクラスとメッセージの例外を作り直して投げる (JVM仕様 5.4.3)。
+   * 覚えるのはLinkageErrorだけで、ほかの例外なら次もやり直す
+   */
+  *#linkOnce(failures: Map<string, LinkFailure>, key: string, resolve: () => Task<unknown>): Task<unknown> {
+    const describe = (object: JavaObject) => ({
+      class: this.#classOf(object).name,
+      message: this.#text(this.#field(THROWABLE, "detailMessage", "Ljava/lang/String;").get(object) as Reference),
+    });
+    const failure = failures.get(key);
+    if (failure) {
+      const error = yield* this.#newThrowable(failure.class, failure.message);
+      const { cause } = failure;
+      if (cause) {
+        const again = this.#isBase(cause.class)
+          ? yield* this.#newThrowable(cause.class, cause.message)
+          : yield* this.#newThrowable("java/lang/NoClassDefFoundError", cause.class);
+        this.#field(THROWABLE, "cause", "Ljava/lang/Throwable;").set(error, again);
+      }
+      throw new Thrown(error);
+    }
+    try {
+      return yield* resolve();
+    } catch (error) {
+      if (!(error instanceof Thrown) || !this.#isSubclass(this.#classOf(error.object).name, "java/lang/LinkageError")) throw error;
+      const cause = this.#field(THROWABLE, "cause", "Ljava/lang/Throwable;").get(error.object) as Reference;
+      // 本物は、定数のときだけ、原因を1段だけ残す。利用者のクラスの原因は、見つからないクラスになる
+      const isKept = key.startsWith("constant") && cause !== null && cause !== error.object;
+      failures.set(key, { ...describe(error.object), cause: isKept ? describe(cause) : undefined });
+      throw error;
+    }
+  }
+
   #resolve(target: MemberRef): Declared {
     const found = this.#findMethod(this.#link(target.className, target.name), target.name, target.descriptor);
     if (!found) throw new UnimplementedCall(target.className, target.name, `メソッド${exportName(target)}が見つからない`);
@@ -800,9 +936,14 @@ export class Jvm {
   }
 
   #imports(
-    { name, constants }: ClassFile,
-    { references, classNames, unimplemented }: ReturnType<typeof translateClass>,
+    file: ClassFile,
+    { references, classNames, callSites, unimplemented }: ReturnType<typeof translateClass>,
   ): Record<ImportName, JavaFunction> {
+    const { name, constants } = file;
+    const linked = new Map<number, { method: JavaFunction; appendix: Reference }>();
+    /** 前に失敗した定数と呼び出しの例外 */
+    const failures = new Map<string, LinkFailure>();
+    const once = (key: string, resolve: () => Task<unknown>) => new Running(this.#linkOnce(failures, key, resolve));
     const classAt = (index: number) => this.#link(classNames[index]!, "<clinit>");
     const raise = (className: string, message: string | null) => new Running(this.#throwNew(`java/lang/${className}`, message));
     return {
@@ -815,7 +956,7 @@ export class Jvm {
       raiseNegativeSize: (size: number) => raise("NegativeArraySizeException", String(size)),
       raiseCast: (from: number, to: number) =>
         raise("ClassCastException", this.#castMessage(this.#classesById[from]!.name, classNames[to]!)),
-      raiseStore: (value: number) => raise("ArrayStoreException", externalName(this.#classesById[value]!.name)),
+      raiseStore: (value: number) => raise("ArrayStoreException", external(this.#classesById[value]!.name)),
       unimplemented: (index: number) => {
         const { method, reason } = unimplemented[index]!;
         throw withFullStack(() => new UnimplementedCall(name, method.name, reason));
@@ -834,20 +975,19 @@ export class Jvm {
       },
       slot: (index: number) => {
         const target = references[index]!;
-        const { owner, method } = this.#resolve(target);
-        const key = method.flags & ACC_PRIVATE ? `${owner.name}.${exportName(method)}` : exportName(method);
-        return this.#link(target.className, target.name).slots.get(key)!;
+        return this.#slotOf(this.#link(target.className, target.name), this.#resolve(target));
       },
-      lookup: (index: number, classId: number) => {
-        const target = references[index]!;
-        const resolved = this.#resolve(target);
-        const loaded = this.#classesById[classId]!;
-        const slot = loaded.slots.get(exportName(target));
-        const selected = resolved.method.flags & ACC_PRIVATE || slot === undefined ? resolved : loaded.methods[slot]!;
-        const method = this.#functionOf(selected);
-        if (!method) throw new UnimplementedCall(loaded.name, target.name, "中身のないメソッドの呼び出し");
-        return method;
-      },
+      lookup: (index: number, classId: number) => this.#lookup(this.#resolve(references[index]!), this.#classesById[classId]!),
+      lookupTarget: (id: number, classId: number) => this.#lookup(this.#targets[id]!, this.#classesById[classId]!),
+      constant: (index: number) => once(`constant ${index}`, () => this.#linkage.constant(file, index)),
+      link: (site: number) =>
+        once(`site ${site}`, function* (this: Jvm): Task<void> {
+          const found = yield* this.#linkage.callSite(file, callSites[site]!);
+          // 結び付けている間に、同じ命令が先に結び付いていたら、そちらを使う
+          if (!linked.has(site)) linked.set(site, found);
+        }.bind(this)),
+      linkedMethod: (site: number) => linked.get(site)!.method,
+      appendix: (site: number) => linked.get(site)!.appendix,
       classOf: (index: number) => classAt(index).info,
       initialize: (index: number) => new Running(this.#initialize(classAt(index))),
       isInitialized: (index: number) => Number(classAt(index).state === "initialized"),
@@ -910,17 +1050,20 @@ export class Jvm {
     return array;
   }
 
-  #castMessage(from: string, to: string): string {
+  #describeModules(a: string, b: string): string {
     const moduleOf = (name: string) => {
       const element = name.replace(/^\[+L?/, "").replace(/;$/, "");
       const isBase = (name.startsWith("[") && !name.endsWith(";")) || (this.#parse(element) && this.#isBase(element));
       return isBase ? "module java.base of loader 'bootstrap'" : "unnamed module of loader 'app'";
     };
-    const [a, b] = [externalName(from), externalName(to)];
-    const [moduleA, moduleB] = [moduleOf(from), moduleOf(to)];
-    const where =
-      moduleA === moduleB ? `${a} and ${b} are in ${moduleA}` : `${a} is in ${moduleA}; ${b} is in ${moduleB}`;
-    return `class ${a} cannot be cast to class ${b} (${where})`;
+    const [moduleA, moduleB] = [moduleOf(a), moduleOf(b)];
+    return moduleA === moduleB
+      ? `${external(a)} and ${external(b)} are in ${moduleA}`
+      : `${external(a)} is in ${moduleA}; ${external(b)} is in ${moduleB}`;
+  }
+
+  #castMessage(from: string, to: string): string {
+    return `class ${external(from)} cannot be cast to class ${external(to)} (${this.#describeModules(from, to)})`;
   }
 
   /** 呼ばれるまでは、実装がなくてもエラーにしない */

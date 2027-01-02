@@ -1,10 +1,12 @@
 // java.baseのnativeメソッドの実装。まだないものは、呼ばれたときに「未実装」で落ちる。
 
-import type { ClassFile, Field } from "../classfile/parser.ts";
-import { INTRINSICS } from "../translate/class.ts";
-import { elementOf } from "../translate/types.ts";
-import type { JavaObject } from "./heap.ts";
+import type { ClassFile, Field, Method } from "../classfile/parser.ts";
+import { INLINE_NATIVES, INTRINSICS } from "../translate/class.ts";
+import { elementOf, type Kind } from "../translate/types.ts";
+import type { JavaFunction, JavaObject } from "./heap.ts";
+import { invokeNatives } from "./invoke.ts";
 import { loaderNatives } from "./loaders.ts";
+import { methodHandleNatives } from "./method-handles.ts";
 import { reflectionNatives } from "./reflection.ts";
 import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
@@ -44,6 +46,9 @@ export interface NativeAccess {
   /** intなどの型を表すjava.lang.Classのオブジェクト */
   primitiveMirror(name: string): JavaObject;
   mirroredName(mirror: JavaObject): string;
+  /** 型の記述子とClassのオブジェクトの変換 */
+  typeMirror(descriptor: string): JavaObject;
+  descriptorOf(mirror: JavaObject): string;
   isSubclass(from: string, to: string): boolean;
   arrayLength(array: JavaObject): number;
   newArray(name: string, length: number): JavaObject;
@@ -54,6 +59,16 @@ export interface NativeAccess {
   getField(object: JavaObject, className: string, name: string, descriptor: string): unknown;
   /** 親のクラスとインターフェースも探す */
   findField(className: string, name: string, descriptor: string): { owner: ClassFile; field: Field } | undefined;
+  findMethod(className: string, name: string, descriptor: string): { owner: ClassFile; method: Method } | undefined;
+  /** ResolvedMethodNameに呼び出し先を入れる。virtualClassを渡すと、そのクラスの仮想メソッドとして呼ぶ */
+  setTarget(resolved: JavaObject, owner: string, method: Method, virtualClass?: string): void;
+  targetMethod(resolved: JavaObject): JavaFunction | null;
+  /** 隠しクラスを読み込み、名前を返す。hostはLookupのクラス */
+  defineHiddenClass(bytes: Uint8Array, host: string, isNestmate: boolean): string;
+  /** ふつうのクラスを読み込み、名前を返す。isBaseならブートストラップ、違えばアプリのクラスローダーに定義する */
+  defineClass(bytes: Uint8Array, isBase: boolean): Task<string>;
+  /** 2つのクラスのモジュールとクラスローダーの説明。例外のメッセージに使う */
+  describeModules(a: string, b: string): string;
   /** 宣言したクラスと、そのクラスのフィールドから、読み書きの方法を求める */
   accessField(className: string, field: Field): FieldAccessor;
   element(array: JavaObject, index: number): unknown;
@@ -66,6 +81,14 @@ export interface NativeAccess {
   initialize(className: string): Task<void>;
   /** オブジェクトのメソッドを呼ぶ。上書きされていれば、上書きしたほうが動く */
   invoke(object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference>;
+  /** staticメソッドを呼ぶ。クラスの初期化もする */
+  invokeStatic(className: string, name: string, descriptor: string, ...args: (Reference | number)[]): Task<Reference>;
+  /** コンストラクタを呼んでオブジェクトを作る */
+  construct(className: string, descriptor: string, ...args: Reference[]): Task<JavaObject>;
+  /** 引数の型の並びを問わずに、メソッドを呼ぶ。kindsはthisを含み、戻り値がなければresultはundefined */
+  invokeAny(method: JavaFunction, kinds: readonly Kind[], result: Kind | undefined, args: readonly unknown[]): Task<unknown>;
+  /** receiverを渡せば、上書きしたメソッドを選ぶ */
+  selectMethod(className: string, method: Method, receiver: Reference): JavaFunction;
   isInitialized(className: string): boolean;
   /** 配列とintなどの型ならundefined */
   classFile(className: string): ClassFile | undefined;
@@ -80,6 +103,8 @@ export interface NativeAccess {
   isBooted(): boolean;
   /** java.baseを表すModuleができたことを伝える */
   defineBaseModule(module: JavaObject): void;
+  /** 起動の後に作られたモジュールのパッケージを登録する。名前は "java/util" の形 */
+  addPackages(module: JavaObject, isApplication: boolean, names: string[]): void;
   /** アプリのクラスのクラスローダー。起動が終わるまではnull */
   appLoader(): Reference;
   /** モジュールを定義したときに渡された版 */
@@ -97,7 +122,8 @@ export interface NativeAccess {
   describeNull(throwable: JavaObject): string | undefined;
 }
 
-export const external = (name: string) => name.replaceAll("/", ".");
+/** 隠しクラスの番号の前の区切りは、JVMの中では "."、Javaからは "/" に見える */
+export const external = (name: string) => name.replace(/[/.]/g, (separator) => (separator === "/" ? "." : "/"));
 /** 配列の名前から、要素の型の記述子を求める */
 export const componentOf = (array: string) => array.slice(1);
 /** 記述子から、数値とbooleanの型の名前への対応 */
@@ -153,6 +179,8 @@ export function baseNatives(vm: NativeAccess): Natives {
     ...systemNatives(vm),
     ...reflectionNatives(vm),
     ...loaderNatives(vm),
+    ...methodHandleNatives(vm),
+    ...invokeNatives(vm),
     "java/lang/Object.getClass()Ljava/lang/Class;": (object: JavaObject) => vm.mirrorOf(vm.classNameOf(object)),
     "java/lang/Object.hashCode()I": (object: JavaObject) => vm.identityHash(object),
     "java/lang/Object.clone()Ljava/lang/Object;": (object: JavaObject) => {
@@ -205,12 +233,13 @@ export function baseNatives(vm: NativeAccess): Natives {
 
 /** 実装はあるが、使い方によっては「未実装」で落ちたり、本物と違ったりするもの */
 export const PARTIAL_NATIVES: Record<string, string> = {
+  "java/lang/ClassLoader.defineClass1(Ljava/lang/ClassLoader;Ljava/lang/String;[BIILjava/security/ProtectionDomain;Ljava/lang/String;)Ljava/lang/Class;":
+    "利用者のクラスローダーには定義できない",
   "java/lang/Object.notify()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Object.notifyAll()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドだけ。動かさずに止めておく",
-  "java/lang/invoke/MethodHandleNatives.resolve(Ljava/lang/invoke/MemberName;Ljava/lang/Class;IZ)Ljava/lang/invoke/MemberName;": "フィールドだけ",
 };
 
 /** 実装済みのnativeメソッドのキー */
 export const implementedNatives = (): Set<string> =>
-  new Set([...Object.keys(baseNatives({} as NativeAccess)), ...Object.keys(INTRINSICS)]);
+  new Set([...Object.keys(baseNatives({} as NativeAccess)), ...Object.keys(INTRINSICS), ...INLINE_NATIVES]);

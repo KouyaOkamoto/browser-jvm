@@ -66,6 +66,14 @@ export interface Linker {
   raise(task: readonly number[]): number[];
   stringConstant(utf8Index: number): number[];
   classConstant(name: string): number[];
+  /** メソッドハンドルなど、Javaのコードを動かして作る定数。1度だけ作る */
+  computedConstant(index: number, kind: Kind): number[];
+  /** 呼び出しごとに型の変わるnativeメソッドか。inlineは、その場でWasmの命令にするもの */
+  polymorphic(target: MemberRef): "inline" | "linked" | undefined;
+  /** MethodHandleのinvokeBasicかlinkToで始まるメソッドを呼ぶ。localsはthisを含む引数 */
+  callTarget(name: string, kinds: readonly Kind[], result: string, locals: readonly number[]): number[];
+  /** java.lang.invokeが決める相手を呼ぶ。相手は、siteごとに初回だけ問い合わせる */
+  callLinked(site: string, constantIndex: number, kinds: readonly Kind[], result: string, locals: readonly number[]): number[];
   /** Javaの例外を表すWasmの例外の種類 */
   readonly thrown: number;
 }
@@ -425,8 +433,8 @@ class MethodTranslator {
     else if (opcode >= 0x4f && opcode <= 0x56) this.#emitArrayStore(ARRAY_ELEMENTS[opcode - 0x4f]!);
     else if (opcode === 0xb2 || opcode === 0xb4) this.#emitGetField(this.#owner.constants.member(operand), opcode === 0xb2);
     else if (opcode === 0xb3 || opcode === 0xb5) this.#emitPutField(this.#owner.constants.member(operand), opcode === 0xb3);
-    else if (opcode >= 0xb6 && opcode <= 0xb9) this.#invoke(opcode, this.#owner.constants.member(operand));
-    else if (opcode === 0xba) this.#emitInvokeDynamic(operand);
+    else if (opcode >= 0xb6 && opcode <= 0xb9) this.#invoke(opcode, operand);
+    else if (opcode === 0xba) this.#emitInvokeDynamic(operand, instruction.at);
     else if (opcode === 0xbb) {
       this.#emit(this.#linker.newObject(this.#owner.constants.className(operand)));
       this.#push("a");
@@ -474,7 +482,12 @@ class MethodTranslator {
         case "double": return constant("d", op.f64Const(entry.bits));
         case "string": return constant("a", this.#linker.stringConstant(entry.index));
         case "class": return constant("a", this.#linker.classConstant(this.#owner.constants.className(operand)));
-        default: throw new UnimplementedError(`${entry.tag}の定数`);
+        case "methodHandle": case "methodType": return constant("a", this.#linker.computedConstant(operand, "a"));
+        case "dynamic": {
+          const kind = kindOf(this.#owner.constants.nameAndType(entry.nameAndTypeIndex).descriptor);
+          return constant(kind, this.#linker.computedConstant(operand, kind));
+        }
+        default: throw new VerifyError(`積めない定数の種類: ${entry.tag}`);
       }
     }
   }
@@ -688,9 +701,12 @@ class MethodTranslator {
     this.#emit(op.structSet(type, index));
   }
 
-  #invoke(opcode: number, target: MemberRef): void {
+  #invoke(opcode: number, operand: number): void {
+    const target = this.#owner.constants.member(operand);
     const { params, result } = parseDescriptor(target.descriptor);
     const kinds = params.map(kindOf);
+    const polymorphic = this.#linker.polymorphic(target);
+    if (polymorphic) return this.#invokePolymorphic(polymorphic, operand, target.name, opcode === 0xb8 ? kinds : ["a", ...kinds], result);
     const receives = () => {
       const args = this.#takeKinds(kinds);
       const [receiver] = this.#takeKinds(["a"]);
@@ -716,17 +732,27 @@ class MethodTranslator {
     if (result !== "V") this.#push(kindOf(result));
   }
 
-  /** まだ実装していないので、この命令まで進んだときに落とす。メソッドのほかの部分は動く */
-  #emitInvokeDynamic(operand: number): void {
+  #invokePolymorphic(how: "inline" | "linked", operand: number, name: string, kinds: readonly Kind[], result: string): void {
+    const locals = this.#takeKinds(kinds).map(({ local }) => local);
+    if (name !== "linkToStatic") this.#checkNull(locals[0]!);
+    if (how === "linked") this.#emit(this.#linker.callLinked(`polymorphic ${operand}`, operand, kinds, result, locals));
+    else {
+      if (name !== "invokeBasic") this.#checkNull(locals.at(-1)!);
+      this.#emit(this.#linker.callTarget(name, kinds, result, locals));
+    }
+    if (result !== "V") this.#push(kindOf(result));
+  }
+
+  /** 同じ定数を使っていても、命令ごとに別々に結び付ける (JVM仕様 6.5) */
+  #emitInvokeDynamic(operand: number, at: number): void {
     const entry = this.#owner.constants.get(operand);
     if (entry.tag !== "invokeDynamic") throw new VerifyError(`invokedynamicの定数の種類が正しくない: ${entry.tag}`);
     const { params, result } = parseDescriptor(this.#owner.constants.nameAndType(entry.nameAndTypeIndex).descriptor);
-    this.#takeKinds(params.map(kindOf));
-    this.#emit(this.#linker.unimplemented(this.#method, "invokedynamic"));
-    if (result === "V") return;
-    const kind = kindOf(result);
-    this.#emit({ i: op.i32Const(0), l: op.i64Const(0n), f: op.f32Const(0), d: op.f64Const(0n), a: op.refNull(OBJECT) }[kind]);
-    this.#push(kind);
+    const kinds = params.map(kindOf);
+    const locals = this.#takeKinds(kinds).map(({ local }) => local);
+    const { name, descriptor } = this.#method;
+    this.#emit(this.#linker.callLinked(`dynamic ${name}${descriptor} ${at}`, operand, kinds, result, locals));
+    if (result !== "V") this.#push(kindOf(result));
   }
 
   #emitNewArray(name: string): void {

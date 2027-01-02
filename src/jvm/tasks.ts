@@ -7,7 +7,9 @@ import type { JavaFunction, JavaObject } from "./heap.ts";
 export type Reference = JavaObject | null;
 
 /** タスクから呼べるメソッドの形。1文字が1つの型で、aは参照、iはint、Vは戻り値なし。引数はthisを含む */
-export const SIGNATURES = ["V", "aV", "aaV", "aaaV", "aa", "aaa", "iii"] as const;
+export const SIGNATURES = [
+  "V", "aV", "aaV", "aaaV", "aa", "aaa", "iii", "aaaaaa", "aaaaaaa", "aiaaaa", "aiaaaaa",
+] as const;
 type Result = "a" | "i" | "V";
 
 export interface Call {
@@ -18,6 +20,9 @@ export interface Call {
 
 /** yieldの結果は、呼んだメソッドの戻り値。Javaの例外はThrownとして投げられる */
 export type Task<T> = Generator<Call, T, any>;
+
+export const isTask = (value: unknown): value is Task<any> =>
+  value !== null && typeof value === "object" && typeof (value as Partial<Task<unknown>>).next === "function";
 
 /** タスクの中で扱う、Javaの例外 */
 export class Thrown extends Error {

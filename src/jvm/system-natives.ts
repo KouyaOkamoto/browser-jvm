@@ -66,6 +66,7 @@ export function systemNatives(vm: NativeAccess): Natives {
     vm.getField(vm.getField(stream, type, "fd", "Ljava/io/FileDescriptor;") as JavaObject, "java/io/FileDescriptor", "fd", "I") as number;
 
   return {
+    "jdk/internal/misc/PreviewFeatures.isPreviewEnabled()Z": () => 0,
     "jdk/internal/util/SystemProps$Raw.platformProperties()[Ljava/lang/String;": () =>
       strings(PLATFORM_PROPERTY_ORDER.map((name) => PLATFORM_PROPERTIES[name])),
     "jdk/internal/util/SystemProps$Raw.vmProperties()[Ljava/lang/String;": () =>

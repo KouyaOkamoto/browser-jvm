@@ -10,13 +10,11 @@ import { javaBase } from "../tools/java-base.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 
 const fixtures = new URL("fixtures/console", import.meta.url).pathname;
-// 文字列の連結に使うinvokedynamicは、フェーズ3で作る
-const INLINE_CONCATENATION = ["-XDstringConcat=inline"];
 let work: string;
 
 before(() => {
   work = mkdtempSync(join(tmpdir(), "bjvm-console-"));
-  compileJava(readdirSync(fixtures).map((name) => join(fixtures, name)), work, [], INLINE_CONCATENATION);
+  compileJava(readdirSync(fixtures).map((name) => join(fixtures, name)), work);
 });
 after(() => rmSync(work, { recursive: true, force: true }));
 
@@ -72,13 +70,15 @@ test("スレッドが要るシャットダウンフックは、黙って飛ば�
   assert.equal(run.stdout.toString("utf8"), "mainの終わり\n");
   assert.equal(run.exitCode, 70);
   assert.equal(run.problem, "未実装: java.lang.Thread.start0");
+  // 標準ライブラリの中で落ちても、呼び出し元が分かる
+  assert.match(run.stderr, /未実装: java\.lang\.Thread\.start0: /);
+  assert.match(run.stderr, /\n\tat java\.base\/java\.lang\.Thread\.start\(Thread\.java:\d+\)\n\tat java\.base\/java\.lang\.ApplicationShutdownHooks\./);
 });
 
 test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
   const names = ["HelloWorld"];
   const prepared = build(
     Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
-    INLINE_CONCATENATION,
   );
   t.after(prepared.dispose);
   assert.deepEqual(await runInChrome(prepared), runInJava(prepared));
@@ -88,7 +88,6 @@ test("スタックトレースのメソッド名と行番号が、Chromeでも�
   const names = ["StackTraces", "PrintPath"];
   const prepared = build(
     Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
-    INLINE_CONCATENATION,
   );
   t.after(prepared.dispose);
   const actual = await runInChrome(prepared);
