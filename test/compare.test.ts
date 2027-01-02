@@ -67,6 +67,111 @@ test("クラス初期化の失敗と、別スレッドの例外も取り出せ�
   assert.equal(thread.exitCode, 0);
 });
 
+test("記録の仕組みが、プログラムから見える状態を変えない", async () => {
+  const handler = await runTarget(javaTarget, program("DefaultHandler"));
+  assert.equal(handler.stdout.toString(), "null\n");
+  const sameName = await runTarget(javaTarget, program("Recorder"));
+  assert.equal(sameName.stdout.toString(), "利用者のRecorder\n");
+});
+
+test("捕捉済みの例外を表示しただけなら、記録しない", async () => {
+  const run = await runTarget(javaTarget, program("PrintedException"));
+  assert.deepEqual([run.uncaught, run.exitCode], [[], 1]);
+});
+
+test("初期化失敗のメッセージに改行やCaused byが含まれても、原因を取り違えない", async () => {
+  const run = await runTarget(javaTarget, program("InitFailureMessage"));
+  assert.deepEqual(run.uncaught[0]?.throwable, [
+    { class: "java.lang.ExceptionInInitializerError", message: null },
+    { class: "java.lang.IllegalStateException", message: "1行目\nCaused by: java.lang.Error: 偽物" },
+  ]);
+});
+
+test("抑制された例外も比べる", async () => {
+  const run = await runTarget(javaTarget, program("Suppressed"));
+  assert.deepEqual(run.uncaught[0]?.throwable, [
+    {
+      class: "java.lang.RuntimeException",
+      message: "本体",
+      suppressed: [
+        [
+          { class: "java.lang.IllegalStateException", message: "抑制" },
+          { class: "java.lang.ArithmeticException", message: "原因" },
+        ],
+      ],
+    },
+  ]);
+});
+
+test("互いに参照する例外も、量を増やさずに記録する", async () => {
+  const run = await runTarget(javaTarget, program("CircularException"));
+  const e = { class: "java.lang.RuntimeException", message: "e" };
+  const suppressed = (message: string) => [
+    { class: "java.lang.RuntimeException", message },
+    { ...e, repeated: true },
+  ];
+  assert.deepEqual(run.uncaught[0]?.throwable, [{ ...e, suppressed: [suppressed("s0"), suppressed("s1")] }]);
+
+  const silent = await compare(program("CircularException"), javaTarget, fake("", 1, [exit(1)]));
+  assert.equal(silent.verdict, "mismatch");
+});
+
+test("例外を記録できなければ、一致にせず比較できないエラーにする。利用者のハンドラは呼ぶ", async () => {
+  const p = program("MessageThrows");
+  const run = await runTarget(javaTarget, p);
+  assert.equal(run.stdout.toString(), "handler MessageThrows$Broken\n");
+  assert.match(run.problem ?? "", /記録に失敗/);
+  await assert.rejects(compare(p, javaTarget, javaTarget), /記録に失敗/);
+});
+
+test("printStackTraceを上書きした例外で初期化に失敗しても記録する", async () => {
+  const run = await runTarget(javaTarget, program("InitOverride"));
+  assert.deepEqual(run.uncaught, [
+    { thread: "main", throwable: [{ class: "InitOverride$Broken", message: "o" }] },
+  ]);
+  assert.equal((await compare(program("InitOverride"), javaTarget, fake("", 1, [exit(1)]))).verdict, "mismatch");
+});
+
+test("mainが失敗したのに例外の記録がなければ、比較できないエラーにする", async () => {
+  await assert.rejects(
+    compare(program("InitOverrideSilent"), javaTarget, fake("", 1, [exit(1)])),
+    /記録/,
+  );
+});
+
+test("メモリを使い切って失敗しても、誤って一致にしない", async () => {
+  const smallHeap: Target = {
+    ...javaTarget,
+    command: (p, recordPath) => javaTarget.command(p, recordPath).toSpliced(1, 0, "-Xmx40m"),
+  };
+  for (const mainClass of ["OutOfMemory", "OutOfMemory$AtInit"]) {
+    const verdict = await compare(program(mainClass), smallHeap, fake("", 1, [exit(1)])).then(
+      (result) => result.verdict,
+      (error) => String(error),
+    );
+    assert.match(verdict, /mismatch|記録/, mainClass);
+  }
+});
+
+test("起動の失敗に似たメッセージを出すだけのプログラムは、比較できる", async () => {
+  const p = program("LauncherLikeMessage");
+  assert.equal((await compare(p, javaTarget, fake("", 1, [exit(1)]))).verdict, "match");
+});
+
+test("複数のスレッドが例外を投げる順番の違いは、不一致にしない", async () => {
+  const uncaught = (id: number) => ({
+    type: "uncaught",
+    thread: `worker-${id}`,
+    throwable: [{ class: "java.lang.RuntimeException", message: `worker ${id}` }],
+  });
+  const subject = (ids: number[]) => fake("", 0, [...ids.map(uncaught), exit(0)]);
+  const p = program("ManyUncaught");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6, 7]))).verdict, "match");
+  assert.equal((await compare(p, javaTarget, subject([7, 6, 5, 4, 3, 2, 1, 0]))).verdict, "match");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6]))).verdict, "mismatch");
+  assert.equal((await compare(p, javaTarget, subject([0, 1, 2, 3, 4, 5, 6, 6]))).verdict, "mismatch");
+});
+
 test("同じJava 25同士なら、すべてのプログラムが一致する", async () => {
   for (const p of [
     program("Hello", "x"),
