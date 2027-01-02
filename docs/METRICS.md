@@ -220,6 +220,49 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 - **残り数：** `java.base` の700個のうち、実装済み141個（うち一部だけ4個）、未実装559個（`npm run natives`）。
 - **配布サイズ：** `java.base` の全体のclassファイルが29.72MB、Brotliで圧縮して6.48MB。`println` だけのプログラムが読み込む842クラスなら、圧縮して1.46MB（`npm run size`）。
 
+## フェーズ3：Javaの言語機能とリフレクション（途中）
+
+2027-01-02 23:12（[#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)のマージ）までの記録。上の「まとめ」には、まだ入れていない。フェーズ2の終わりの記録（[#28](https://github.com/KouyaOkamoto/browser-jvm/pull/28)）がマージされてから入れる。
+
+### 時間
+
+- 開始は18:09ごろ（会話）。接続口の設計に関わらない作業を始めてよい、という承認による。
+- 承認とレビューを待つ間も、別のタスクを進めた。作業が止まった時間は、フェーズの終わりにまとめる。
+- [#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)は、19:04に出して23:12にマージした。レビューの投稿は22:48、マージの承認は22:37。
+
+### PRと判断
+
+マージしたPRは1本（[#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)）。Koyaさんの承認を受けて、AIがマージした（会話）。
+
+| # | 時刻 | Koyaさんの承認や判断 | 出典 |
+| --- | --- | --- | --- |
+| 1 | 18:09ごろ | 組み込みの進め方5点を承認。CheerpJの配信元につながる環境の追加を依頼 | 会話 |
+| 2 | 不明 | `cheerpj.com` への接続を環境に追加するよう依頼し、承認画面で許可 | 会話 |
+| 3 | 22:17 | CheerpJを配信元から読み込んで動かすことを承認 | チャンネル |
+| 4 | 22:37 | レビューで問題がなければ、フェーズ3のPRをマージしてよいと承認。既存テストの期待値を変える[#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)を含む | チャンネル |
+
+- **期待値の変更：** [#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)は、既存テストの期待値を変える。「未実装で落ちる」と確かめていたプログラムが動くようになったため。レビューでは、確認を弱める変更ではないとされた。
+
+### 不具合（ここまで7件）
+
+- **比較テスト 1件：** `java.lang.reflect.Method` を起動中に初期化せず、メソッドハンドルのクラスを作るところで `InternalError` になる（[#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)、会話）。
+- **別セッションのレビュー 4件**
+  - クラスパスが `.` のとき、実在するファイルを黙って「ない」と答える（[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)）。直した。
+  - クラスを2度定義したときのメッセージの終わりが、本物と違う（[#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)）。[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)で直した。
+  - `getProtectionDomain().getCodeSource()` が `null` になる（[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)）。直していない。
+  - システムプロパティ `jdk.image.map.all` が、本物にないのに見える（[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)）。直していない。
+- **手元 2件**
+  - `int` などの型のモジュールが `null` になる（[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)、会話）。既存のテストで見つけた。
+  - メインクラスを起動前に変換していて、ほかのモジュールのクラスが見つからない（[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)、会話）。
+
+### テスト
+
+| 時点 | 合格 | 失敗 | スキップ | 未実装native（700個中） |
+| --- | --- | --- | --- | --- |
+| [#29](https://github.com/KouyaOkamoto/browser-jvm/pull/29)（マージ済み） | 105 | 0 | 0 | 499 |
+| [#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)（直した後、手元） | 110 | 0 | 0 | 492 |
+| [#31](https://github.com/KouyaOkamoto/browser-jvm/pull/31)（手元） | 114 | 0 | 0 | 467 |
+
 ## AIが間違えた場面
 
 影響が大きいものと、手戻りになったものを選んだ。上の「不具合」と重なるものもある。
@@ -304,6 +347,18 @@ AIが書いたテストとCIは、どの段階でもすべて合格していた�
 - **間違い：** [#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)で1か所、[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)で3か所、先に書いた自分のテストを直した。うち3か所は、フェーズ3以降の機能が要る確認を外したか、比べ方がもともと成り立たなかったもの。1か所は、本物でも毎回変わる値を表示していたもの。
 - **気づいた仕組み：** 実装後の失敗で気づいた（会話）。
 - **直し方：** 外した確認の1つは、「未実装で落ちる」ことを確かめるテストに移した。書き換えは、すべてPRの説明に書いた。
+
+### ファイルの有無を、調べずに「ない」と答えた（フェーズ3）
+
+- **間違い：** [#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)で、クラスパスの中にないファイルは「ない」と答えるようにした。作業ディレクトリを `/` と決めていたので、クラスパスが `.` だと、`/etc/passwd` のような実在するファイルも「ない」になった。「未実装で黙って `0` を返さない」という決まりに反する。Chromeのテストはいつもこの条件で動いていて、[#30](https://github.com/KouyaOkamoto/browser-jvm/pull/30)の108件は全部合格していた。
+- **気づいた仕組み：** 別セッションのレビュー（[レビュー](https://github.com/KouyaOkamoto/browser-jvm/pull/30#pullrequestreview-6590352588)）。
+- **直し方：** 本当の作業ディレクトリを使うようにし、クラスパスの4通りの書き方とChromeで「未実装」で落ちることを確かめるテストを足した（[`4d32ca6`](https://github.com/KouyaOkamoto/browser-jvm/commit/4d32ca68ad589a1fa38aa9e81dbb7b1182c7c2c2)）。
+
+### 証拠にならない実行を、確認に使いそうになった（フェーズ3）
+
+- **間違い：** ランダムテストを種が数値でない状態で動かした。別の場面では、Java 25ではなく、クラウドの標準のJava 21で動かした（会話）。
+- **気づいた仕組み：** AI自身が出力を見て気づいた（会話）。
+- **直し方：** 種を数値で渡し、Java 25で動かし直した（会話）。
 
 ## 不明なもの
 
