@@ -12,7 +12,8 @@ import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 import { arrayNatives } from "./arrays.ts";
 import { libraryNatives } from "./libraries.ts";
-import type { JdkImage } from "./memory.ts";
+import { imageFileNatives } from "./image-files.ts";
+import { Memory, type JdkImage } from "./memory.ts";
 import { unsafeNatives } from "./unsafe.ts";
 
 /**
@@ -139,6 +140,7 @@ export const PRIMITIVES: Record<string, string> = {
 };
 
 export function baseNatives(vm: NativeAccess): Natives {
+  const memory = new Memory(vm.jdkImage);
   /** 本物のarraycopyのメッセージの形。参照の配列は、要素の型を書かない */
   const arrayKind = (name: string) => PRIMITIVES[componentOf(name)] ?? "object array";
 
@@ -182,7 +184,8 @@ export function baseNatives(vm: NativeAccess): Natives {
   }
 
   return {
-    ...unsafeNatives(vm),
+    ...unsafeNatives(vm, memory),
+    ...imageFileNatives(vm, memory),
     ...libraryNatives(vm),
     ...arrayNatives(vm),
     ...systemNatives(vm),

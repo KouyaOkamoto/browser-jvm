@@ -91,10 +91,16 @@ export function systemNatives(vm: NativeAccess): Natives {
 
     "java/lang/Thread.registerNatives()V": nothing,
     "java/lang/Thread.currentThread()Ljava/lang/Thread;": () => vm.currentThread(),
+    // 仮想スレッドがないので、運んでいるスレッドは、いつも今のスレッド
+    "java/lang/Thread.currentCarrierThread()Ljava/lang/Thread;": () => vm.currentThread(),
     "java/lang/Thread.setPriority0(I)V": nothing,
-    "java/lang/Thread.start0()V": () => {
-      // 起動中に始まるのは、GCが消した参照を片付けるスレッドだけ。参照を消すことはないので、動かす必要がない
-      if (vm.isBooted()) vm.unimplemented("java/lang/Thread", "start0", "スレッド");
+    "java/lang/Thread.start0()V": (thread: JavaObject) => {
+      // 起動中に始まるスレッドと、java.lang.ref.Cleanerのスレッドは、GCが消した参照を片付けるだけ。
+      // 参照を消すことはないので、動かす必要がない
+      const holder = vm.getField(thread, "java/lang/Thread", "holder", "Ljava/lang/Thread$FieldHolder;") as JavaObject;
+      const task = vm.getField(holder, "java/lang/Thread$FieldHolder", "task", "Ljava/lang/Runnable;") as Reference;
+      const isCleaner = task !== null && vm.classNameOf(task) === "jdk/internal/ref/CleanerImpl";
+      if (vm.isBooted() && !isCleaner) vm.unimplemented("java/lang/Thread", "start0", "スレッド");
     },
 
     // スレッドが1つなので、待っているスレッドはない。ロックを持っているかは、まだ調べていない

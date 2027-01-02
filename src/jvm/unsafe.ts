@@ -7,7 +7,7 @@
 import { ACC_ABSTRACT, ACC_INTERFACE, ACC_STATIC, type Field } from "../classfile/parser.ts";
 import { elementOf, type Element } from "../translate/types.ts";
 import type { JavaObject } from "./heap.ts";
-import { IMAGE_ADDRESS, Memory } from "./memory.ts";
+import { IMAGE_ADDRESS, type Memory } from "./memory.ts";
 import { external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
 import { reflectedField } from "./reflection.ts";
 import type { Reference, Task } from "./tasks.ts";
@@ -51,8 +51,7 @@ function encode(view: DataView, at: number, descriptor: string, value: any): voi
   throw new Error(`バイト列にできない型${descriptor}`);
 }
 
-export function unsafeNatives(vm: NativeAccess): Natives {
-  const memory = new Memory(vm.jdkImage);
+export function unsafeNatives(vm: NativeAccess, memory: Memory): Natives {
   const fields: FieldAccessor[] = [];
   const offsets = new Map<string, number>();
   let threadIds: number | undefined;
