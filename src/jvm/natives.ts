@@ -10,6 +10,7 @@ import { methodHandleNatives } from "./method-handles.ts";
 import { reflectionNatives } from "./reflection.ts";
 import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
+import { arrayNatives } from "./arrays.ts";
 import { libraryNatives } from "./libraries.ts";
 import type { JdkImage } from "./memory.ts";
 import { unsafeNatives } from "./unsafe.ts";
@@ -183,6 +184,7 @@ export function baseNatives(vm: NativeAccess): Natives {
   return {
     ...unsafeNatives(vm),
     ...libraryNatives(vm),
+    ...arrayNatives(vm),
     ...systemNatives(vm),
     ...reflectionNatives(vm),
     ...loaderNatives(vm),
@@ -198,13 +200,6 @@ export function baseNatives(vm: NativeAccess): Natives {
     "java/lang/String.intern()Ljava/lang/String;": (string: JavaObject) => vm.intern(vm.text(string)!, string),
     "java/lang/System.registerNatives()V": () => {},
     "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V": arrayCopy,
-    "java/lang/reflect/Array.newArray(Ljava/lang/Class;I)Ljava/lang/Object;": (component: Reference, length: number) => {
-      if (component === null) return vm.throwNew("java/lang/NullPointerException", null);
-      if (length < 0) return vm.throwNew("java/lang/NegativeArraySizeException", String(length));
-      const name = vm.mirroredName(component);
-      const primitive = Object.keys(PRIMITIVES).find((key) => PRIMITIVES[key] === name);
-      return vm.newArray(primitive ? `[${primitive}` : name.startsWith("[") ? `[${name}` : `[L${name};`, length);
-    },
     "java/lang/StackTraceElement.initStackTraceElements([Ljava/lang/StackTraceElement;Ljava/lang/Object;I)V": function* (
       elements: JavaObject, backtrace: JavaObject, depth: number,
     ): Task<void> {

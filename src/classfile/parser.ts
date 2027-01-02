@@ -73,8 +73,9 @@ export interface Field extends Member {
   constantIndex?: number;
   /** 総称型のシグネチャ */
   signature?: string;
-  /** RuntimeVisibleAnnotations属性の中身 */
+  /** RuntimeVisibleAnnotations属性と、RuntimeVisibleTypeAnnotations属性の中身 */
   annotations?: Uint8Array;
+  typeAnnotations?: Uint8Array;
 }
 
 export interface Method extends Member {
@@ -89,6 +90,18 @@ export interface Method extends Member {
   /** RuntimeVisibleParameterAnnotations属性と、AnnotationDefault属性の中身 */
   parameterAnnotations?: Uint8Array;
   annotationDefault?: Uint8Array;
+  typeAnnotations?: Uint8Array;
+  /** MethodParameters属性。名前のない引数はundefined */
+  parameters?: { name?: string; flags: number }[];
+}
+
+/** recordの要素 */
+export interface RecordComponent {
+  name: string;
+  descriptor: string;
+  signature?: string;
+  annotations?: Uint8Array;
+  typeAnnotations?: Uint8Array;
 }
 
 /** invokedynamicの結び付け方。どちらも定数プールの番号 */
@@ -121,7 +134,8 @@ export interface ClassFile {
   /** SourceFile属性の、ソースファイルの名前 */
   sourceFile?: string;
   /** Record属性があるか */
-  isRecord: boolean;
+  /** Record属性がなければundefined */
+  recordComponents?: RecordComponent[];
   innerClasses: InnerClass[];
   /** メソッドの中などで宣言したクラスなら、それを囲むクラスとメソッド */
   enclosingMethod?: { className: string; method?: { name: string; descriptor: string } };
@@ -129,6 +143,7 @@ export interface ClassFile {
   signature?: string;
   /** RuntimeVisibleAnnotations属性の中身 */
   annotations?: Uint8Array;
+  typeAnnotations?: Uint8Array;
   bootstrapMethods: BootstrapMethod[];
   /** 自分がネストの親なら省かれる */
   nestHost?: string;
@@ -287,6 +302,16 @@ function readConstants(r: Reader): ConstantPool {
 
 const readU8 = (r: Reader): bigint => (BigInt(r.u4()) << 32n) | BigInt(r.u4());
 
+function readRecordComponent(r: Reader, constants: ConstantPool): RecordComponent {
+  const component: RecordComponent = { name: constants.utf8(r.u2()), descriptor: constants.utf8(r.u2()) };
+  readAttributes(r, constants, (attribute, length) => {
+    if (attribute === "Signature") component.signature = constants.utf8(r.u2());
+    else if (attribute === "RuntimeVisibleAnnotations") component.annotations = r.slice(length);
+    else if (attribute === "RuntimeVisibleTypeAnnotations") component.typeAnnotations = r.slice(length);
+  });
+  return component;
+}
+
 /** 属性を順に渡す。読まなかった中身は飛ばす */
 function readAttributes(r: Reader, constants: ConstantPool, visit: (name: string, length: number) => void): void {
   for (let n = r.u2(); n > 0; n--) {
@@ -424,6 +449,7 @@ function readClass(r: Reader, hiddenSuffix?: string): ClassFile {
       if (attribute === "ConstantValue") field.constantIndex = r.u2();
       else if (attribute === "Signature") field.signature = constants.utf8(r.u2());
       else if (attribute === "RuntimeVisibleAnnotations") field.annotations = r.slice(length);
+      else if (attribute === "RuntimeVisibleTypeAnnotations") field.typeAnnotations = r.slice(length);
     });
     return field;
   });
@@ -438,12 +464,19 @@ function readClass(r: Reader, hiddenSuffix?: string): ClassFile {
         const annotations = new Reader(method.annotations);
         method.annotationTypes = annotations.list(annotations.u2(), () => readAnnotation(annotations, constants));
       } else if (attribute === "RuntimeVisibleParameterAnnotations") method.parameterAnnotations = r.slice(length);
-      else if (attribute === "AnnotationDefault") method.annotationDefault = r.slice(length);
+      else if (attribute === "RuntimeVisibleTypeAnnotations") method.typeAnnotations = r.slice(length);
+      else if (attribute === "MethodParameters") {
+        method.parameters = r.list(r.u1(), () => {
+          const name = r.u2();
+          return { name: name === 0 ? undefined : constants.utf8(name), flags: r.u2() };
+        });
+      } else if (attribute === "AnnotationDefault") method.annotationDefault = r.slice(length);
     });
     return method;
   });
   let sourceFile: string | undefined;
-  let isRecord = false;
+  let recordComponents: RecordComponent[] | undefined;
+  let typeAnnotations: Uint8Array | undefined;
   let innerClasses: InnerClass[] = [];
   let enclosingMethod: ClassFile["enclosingMethod"];
   let signature: string | undefined;
@@ -456,7 +489,8 @@ function readClass(r: Reader, hiddenSuffix?: string): ClassFile {
     if (attribute === "SourceFile") sourceFile = constants.utf8(r.u2());
     else if (attribute === "Signature") signature = constants.utf8(r.u2());
     else if (attribute === "RuntimeVisibleAnnotations") annotations = r.slice(length);
-    else if (attribute === "Record") isRecord = true;
+    else if (attribute === "RuntimeVisibleTypeAnnotations") typeAnnotations = r.slice(length);
+    else if (attribute === "Record") recordComponents = r.list(r.u2(), () => readRecordComponent(r, constants));
     else if (attribute === "NestMembers") nestMembers = r.list(r.u2(), () => constants.className(r.u2()));
     else if (attribute === "PermittedSubclasses") permittedSubclasses = r.list(r.u2(), () => constants.className(r.u2()));
     else if (attribute === "NestHost") nestHost = constants.className(r.u2());
@@ -491,11 +525,12 @@ function readClass(r: Reader, hiddenSuffix?: string): ClassFile {
     methods,
     constants,
     sourceFile,
-    isRecord,
+    recordComponents,
     innerClasses,
     enclosingMethod,
     signature,
     annotations,
+    typeAnnotations,
     bootstrapMethods,
     nestHost,
     nestMembers,
