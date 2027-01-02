@@ -30,12 +30,14 @@ const name = (text: string): number[] => {
   const bytes = new TextEncoder().encode(text);
   return [...uleb(bytes.length), ...bytes];
 };
-const vec = (items: readonly Bytes[]): number[] => [...uleb(items.length), ...items.flat()];
+const vec = (items: readonly Bytes[]): number[] => uleb(items.length).concat(...(items as number[][]));
 
 /** 値の型 */
 export const t = {
   i32: [0x7f],
   i64: [0x7e],
+  f32: [0x7d],
+  f64: [0x7c],
   anyref: [0x6e],
   externref: [0x6f],
   funcref: [0x70],
@@ -45,6 +47,18 @@ export const t = {
 
 /** 命令 */
 export const op = {
+  unreachable: [0x00],
+  /** block、loop、ifの始まり。endで閉じる */
+  blockStart: [0x02, 0x40],
+  loopStart: [0x03, 0x40],
+  ifStart: (result?: Bytes): number[] => [0x04, ...(result ?? [0x40])],
+  else: [0x05],
+  end: [0x0b],
+  br: (depth: number): number[] => [0x0c, ...uleb(depth)],
+  brTable: (depths: readonly number[], otherwise: number): number[] => [
+    0x0e, ...uleb(depths.length), ...depths.flatMap(uleb), ...uleb(otherwise),
+  ],
+  return: [0x0f],
   loop: (body: Bytes): number[] => [0x03, 0x40, ...body, 0x0b],
   brIf: (depth: number): number[] => [0x0d, ...uleb(depth)],
   /** 結果の型を持つif */
@@ -54,6 +68,7 @@ export const op = {
   call: (func: number): number[] => [0x10, ...uleb(func)],
   callRef: (type: number): number[] => [0x14, ...uleb(type)],
   drop: [0x1a],
+  select: [0x1b],
   localGet: (index: number): number[] => [0x20, ...uleb(index)],
   localSet: (index: number): number[] => [0x21, ...uleb(index)],
   localTee: (index: number): number[] => [0x22, ...uleb(index)],
@@ -61,13 +76,82 @@ export const op = {
   globalSet: (index: number): number[] => [0x24, ...uleb(index)],
   i32Const: (value: number): number[] => [0x41, ...sleb(value)],
   i64Const: (value: bigint): number[] => [0x42, ...sleb(value)],
+  f32Const: (bits: number): number[] => [
+    0x43, ...[0, 8, 16, 24].map((shift) => (bits >>> shift) & 0xff),
+  ],
+  f64Const: (bits: bigint): number[] => [
+    0x44, ...[0n, 8n, 16n, 24n, 32n, 40n, 48n, 56n].map((shift) => Number((bits >> shift) & 0xffn)),
+  ],
   i32Eqz: [0x45],
-  i32Sub: [0x6b],
+  i32Eq: [0x46],
+  i32Ne: [0x47],
+  i32LtS: [0x48],
+  i32GtS: [0x4a],
+  i32LeS: [0x4c],
+  i32GeS: [0x4e],
+  i64Eqz: [0x50],
+  i64Eq: [0x51],
   i64Ne: [0x52],
+  i64LtS: [0x53],
+  i64GtS: [0x55],
+  f32Lt: [0x5d],
+  f32Gt: [0x5e],
+  f32Le: [0x5f],
+  f32Ge: [0x60],
+  f64Lt: [0x63],
+  f64Gt: [0x64],
+  f64Le: [0x65],
+  f64Ge: [0x66],
+  i32Add: [0x6a],
+  i32Sub: [0x6b],
+  i32Mul: [0x6c],
+  i32DivS: [0x6d],
+  i32RemS: [0x6f],
+  i32And: [0x71],
+  i32Or: [0x72],
+  i32Xor: [0x73],
+  i32Shl: [0x74],
+  i32ShrS: [0x75],
+  i32ShrU: [0x76],
   i64Add: [0x7c],
   i64Sub: [0x7d],
   i64Mul: [0x7e],
+  i64DivS: [0x7f],
+  i64RemS: [0x81],
+  i64And: [0x83],
+  i64Or: [0x84],
   i64Xor: [0x85],
+  i64Shl: [0x86],
+  i64ShrS: [0x87],
+  i64ShrU: [0x88],
+  f32Neg: [0x8c],
+  f32Add: [0x92],
+  f32Sub: [0x93],
+  f32Mul: [0x94],
+  f32Div: [0x95],
+  f64Neg: [0x9a],
+  f64Add: [0xa0],
+  f64Sub: [0xa1],
+  f64Mul: [0xa2],
+  f64Div: [0xa3],
+  i32WrapI64: [0xa7],
+  i64ExtendI32S: [0xac],
+  i64ExtendI32U: [0xad],
+  f32ConvertI32S: [0xb2],
+  f32ConvertI64S: [0xb4],
+  f32DemoteF64: [0xb6],
+  f64ConvertI32S: [0xb7],
+  f64ConvertI64S: [0xb9],
+  f64PromoteF32: [0xbb],
+  i32Extend8S: [0xc0],
+  i32Extend16S: [0xc1],
+  /** NaNは0になり、範囲外は最大値か最小値になる変換 */
+  i32TruncSatF32S: [0xfc, 0],
+  i32TruncSatF64S: [0xfc, 2],
+  i64TruncSatF32S: [0xfc, 4],
+  i64TruncSatF64S: [0xfc, 6],
+  refNullAny: [0xd0, 0x6e],
+  refIsNull: [0xd1],
   refNull: (type: number): number[] => [0xd0, ...sleb(type)],
   structNew: (type: number): number[] => [0xfb, 0, ...uleb(type)],
   structGet: (type: number, field: number): number[] => [0xfb, 2, ...uleb(type), ...uleb(field)],
@@ -87,6 +171,8 @@ export class ModuleBuilder {
   #types: number[][] = [];
   #typeCount = 0;
   #imports: number[][] = [];
+  #importedFunctions = 0;
+  #importedGlobals = 0;
   #functions: number[][] = [];
   #globals: number[][] = [];
   #exports: number[][] = [];
@@ -123,19 +209,26 @@ export class ModuleBuilder {
   importFunc(module: string, field: string, type: number): number {
     if (this.#functions.length > 0) throw new Error("関数のインポートは、関数の定義より前に置く");
     this.#imports.push([...name(module), ...name(field), 0x00, ...uleb(type)]);
-    return this.#imports.length - 1;
+    return this.#importedFunctions++;
+  }
+
+  /** 変更できるグローバル変数をインポートする */
+  importGlobal(module: string, field: string, type: Bytes): number {
+    if (this.#globals.length > 0) throw new Error("グローバル変数のインポートは、定義より前に置く");
+    this.#imports.push([...name(module), ...name(field), 0x03, ...type, 1]);
+    return this.#importedGlobals++;
   }
 
   define(type: number, locals: readonly Bytes[], body: Bytes): number {
     this.#functions.push(uleb(type));
-    const code = [...vec(locals.map((local) => [1, ...local])), ...body, 0x0b];
-    this.#bodies.push([...uleb(code.length), ...code]);
-    return this.#imports.length + this.#functions.length - 1;
+    const code = vec(locals.map((local) => [1, ...local])).concat(body, 0x0b);
+    this.#bodies.push(uleb(code.length).concat(code));
+    return this.#importedFunctions + this.#functions.length - 1;
   }
 
   global(type: Bytes, init: Bytes): number {
     this.#globals.push([...type, 1, ...init, 0x0b]);
-    return this.#globals.length - 1;
+    return this.#importedGlobals + this.#globals.length - 1;
   }
 
   exportFunc(field: string, index: number): void {

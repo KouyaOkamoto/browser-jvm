@@ -1,0 +1,350 @@
+// classファイルを解析する (JVM仕様 第4章)。
+
+export class ClassFormatError extends Error {}
+
+export type Constant =
+  | { tag: "utf8"; value: string }
+  | { tag: "int"; value: number }
+  /** NaNのビットを失わないように、ビット列で持つ */
+  | { tag: "float"; bits: number }
+  | { tag: "long"; value: bigint }
+  | { tag: "double"; bits: bigint }
+  | { tag: "class" | "string" | "methodType" | "module" | "package"; index: number }
+  | { tag: "field" | "method" | "interfaceMethod"; classIndex: number; nameAndTypeIndex: number }
+  | { tag: "nameAndType"; nameIndex: number; descriptorIndex: number }
+  | { tag: "methodHandle"; kind: number; index: number }
+  | { tag: "dynamic" | "invokeDynamic"; bootstrapIndex: number; nameAndTypeIndex: number };
+
+export interface MemberRef {
+  className: string;
+  name: string;
+  descriptor: string;
+  /** メソッドの場合、インターフェースのメソッドか */
+  isInterface: boolean;
+}
+
+export type VerificationType =
+  | { kind: "top" | "int" | "float" | "double" | "long" | "null" | "uninitializedThis" }
+  | { kind: "object"; className: string }
+  | { kind: "uninitialized"; newOffset: number };
+
+/** 分岐先での型。longとdoubleも1要素で表す */
+export interface Frame {
+  offset: number;
+  locals: VerificationType[];
+  stack: VerificationType[];
+}
+
+export interface Handler {
+  start: number;
+  end: number;
+  handler: number;
+  catchType: string | null;
+}
+
+export interface Code {
+  maxStack: number;
+  maxLocals: number;
+  bytes: Uint8Array;
+  handlers: Handler[];
+  frames: Frame[];
+}
+
+export interface Member {
+  flags: number;
+  name: string;
+  descriptor: string;
+}
+
+export interface Method extends Member {
+  code?: Code;
+}
+
+export interface ClassFile {
+  major: number;
+  minor: number;
+  flags: number;
+  name: string;
+  superName: string | null;
+  interfaces: string[];
+  fields: Member[];
+  methods: Method[];
+  constants: ConstantPool;
+}
+
+export const ACC_PRIVATE = 0x0002;
+export const ACC_STATIC = 0x0008;
+export const ACC_SYNCHRONIZED = 0x0020;
+export const ACC_NATIVE = 0x0100;
+export const ACC_INTERFACE = 0x0200;
+export const ACC_ABSTRACT = 0x0400;
+
+const MAX_MAJOR = 69;
+
+class Reader {
+  readonly bytes: Uint8Array;
+  readonly view: DataView;
+  at = 0;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  u1(): number {
+    return this.view.getUint8(this.at++);
+  }
+  u2(): number {
+    this.at += 2;
+    return this.view.getUint16(this.at - 2);
+  }
+  u4(): number {
+    this.at += 4;
+    return this.view.getUint32(this.at - 4);
+  }
+  slice(length: number): Uint8Array {
+    if (this.at + length > this.bytes.length) throw new ClassFormatError("ファイルが途中で終わっている");
+    this.at += length;
+    return this.bytes.subarray(this.at - length, this.at);
+  }
+  list<T>(count: number, read: () => T): T[] {
+    return Array.from({ length: count }, read);
+  }
+}
+
+/** 変形UTF-8。U+0000は2バイト、BMPの外の文字はサロゲートごとに3バイトで書かれる */
+function decodeUtf8(bytes: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  /** 2バイト目より後のバイトの、下位6ビット */
+  const rest = () => {
+    const byte = bytes[i++];
+    if (byte === undefined || byte >> 6 !== 0b10) throw new ClassFormatError("変形UTF-8の文字が途中で終わっている");
+    return byte & 0x3f;
+  };
+  while (i < bytes.length) {
+    const a = bytes[i++]!;
+    if (a > 0 && a < 0x80) out += String.fromCharCode(a);
+    else if (a >> 5 === 0b110) out += String.fromCharCode(((a & 0x1f) << 6) | rest());
+    else if (a >> 4 === 0b1110) {
+      out += String.fromCharCode(((a & 0x0f) << 12) | (rest() << 6) | rest());
+    } else throw new ClassFormatError(`変形UTF-8として正しくないバイト: ${a}`);
+  }
+  return out;
+}
+
+export class ConstantPool {
+  readonly #entries: (Constant | undefined)[];
+
+  constructor(entries: (Constant | undefined)[]) {
+    this.#entries = entries;
+  }
+
+  get(index: number): Constant {
+    const entry = this.#entries[index];
+    if (!entry) throw new ClassFormatError(`定数プールの${index}番がない`);
+    return entry;
+  }
+
+  #expect<T extends Constant["tag"]>(index: number, ...tags: T[]): Constant & { tag: T } {
+    const entry = this.get(index);
+    if (!(tags as string[]).includes(entry.tag)) {
+      throw new ClassFormatError(`定数プールの${index}番が${tags.join("か")}ではなく${entry.tag}`);
+    }
+    return entry as Constant & { tag: T };
+  }
+
+  utf8(index: number): string {
+    return this.#expect(index, "utf8").value;
+  }
+
+  className(index: number): string {
+    return this.utf8(this.#expect(index, "class").index);
+  }
+
+  member(index: number): MemberRef {
+    const entry = this.#expect(index, "field", "method", "interfaceMethod");
+    const { nameIndex, descriptorIndex } = this.#expect(entry.nameAndTypeIndex, "nameAndType");
+    return {
+      className: this.className(entry.classIndex),
+      name: this.utf8(nameIndex),
+      descriptor: this.utf8(descriptorIndex),
+      isInterface: entry.tag === "interfaceMethod",
+    };
+  }
+}
+
+function readConstants(r: Reader): ConstantPool {
+  const count = r.u2();
+  const entries: (Constant | undefined)[] = [undefined];
+  while (entries.length < count) {
+    const tag = r.u1();
+    switch (tag) {
+      case 1: entries.push({ tag: "utf8", value: decodeUtf8(r.slice(r.u2())) }); break;
+      case 3: entries.push({ tag: "int", value: r.u4() | 0 }); break;
+      case 4: entries.push({ tag: "float", bits: r.u4() }); break;
+      // longとdoubleは番号を2つ使う
+      case 5: entries.push({ tag: "long", value: BigInt.asIntN(64, readU8(r)) }, undefined); break;
+      case 6: entries.push({ tag: "double", bits: readU8(r) }, undefined); break;
+      case 7: entries.push({ tag: "class", index: r.u2() }); break;
+      case 8: entries.push({ tag: "string", index: r.u2() }); break;
+      case 9: entries.push({ tag: "field", classIndex: r.u2(), nameAndTypeIndex: r.u2() }); break;
+      case 10: entries.push({ tag: "method", classIndex: r.u2(), nameAndTypeIndex: r.u2() }); break;
+      case 11: entries.push({ tag: "interfaceMethod", classIndex: r.u2(), nameAndTypeIndex: r.u2() }); break;
+      case 12: entries.push({ tag: "nameAndType", nameIndex: r.u2(), descriptorIndex: r.u2() }); break;
+      case 15: entries.push({ tag: "methodHandle", kind: r.u1(), index: r.u2() }); break;
+      case 16: entries.push({ tag: "methodType", index: r.u2() }); break;
+      case 17: entries.push({ tag: "dynamic", bootstrapIndex: r.u2(), nameAndTypeIndex: r.u2() }); break;
+      case 18: entries.push({ tag: "invokeDynamic", bootstrapIndex: r.u2(), nameAndTypeIndex: r.u2() }); break;
+      case 19: entries.push({ tag: "module", index: r.u2() }); break;
+      case 20: entries.push({ tag: "package", index: r.u2() }); break;
+      default: throw new ClassFormatError(`定数プールの種類が正しくない: ${tag}`);
+    }
+  }
+  return new ConstantPool(entries);
+}
+
+const readU8 = (r: Reader): bigint => (BigInt(r.u4()) << 32n) | BigInt(r.u4());
+
+/** 属性を順に渡す。読まなかった中身は飛ばす */
+function readAttributes(r: Reader, constants: ConstantPool, visit: (name: string) => void): void {
+  for (let n = r.u2(); n > 0; n--) {
+    const name = constants.utf8(r.u2());
+    const length = r.u4();
+    const end = r.at + length;
+    if (end > r.bytes.length) throw new ClassFormatError(`属性${name}が途中で終わっている`);
+    visit(name);
+    r.at = end;
+  }
+}
+
+const SIMPLE_TYPES = ["top", "int", "float", "double", "long", "null", "uninitializedThis"] as const;
+
+function readVerificationType(r: Reader, constants: ConstantPool): VerificationType {
+  const tag = r.u1();
+  const simple = SIMPLE_TYPES[tag];
+  if (simple) return { kind: simple };
+  if (tag === 7) return { kind: "object", className: constants.className(r.u2()) };
+  if (tag === 8) return { kind: "uninitialized", newOffset: r.u2() };
+  throw new ClassFormatError(`検証用の型の種類が正しくない: ${tag}`);
+}
+
+/** 引数だけで決まる、メソッドの入口でのローカル変数の型 */
+function initialLocals(owner: string, method: Member): VerificationType[] {
+  const locals: VerificationType[] = parseDescriptor(method.descriptor).params.map(verificationType);
+  if (method.flags & ACC_STATIC) return locals;
+  return [method.name === "<init>" ? { kind: "uninitializedThis" } : { kind: "object", className: owner }, ...locals];
+}
+
+/** 差分で書かれたStackMapTableを、各分岐先での完全な型に展開する */
+function readFrames(r: Reader, constants: ConstantPool, initial: VerificationType[]): Frame[] {
+  const type = () => readVerificationType(r, constants);
+  let locals = initial;
+  let offset = -1;
+  return r.list(r.u2(), () => {
+    const kind = r.u1();
+    let stack: VerificationType[] = [];
+    let delta: number;
+    if (kind < 64) delta = kind;
+    else if (kind < 128) {
+      delta = kind - 64;
+      stack = [type()];
+    } else if (kind < 247) throw new ClassFormatError(`StackMapTableの種類が正しくない: ${kind}`);
+    else {
+      delta = r.u2();
+      if (kind === 247) stack = [type()];
+      else if (kind < 251) locals = locals.slice(0, locals.length - (251 - kind));
+      else if (kind < 255 && kind > 251) locals = [...locals, ...r.list(kind - 251, type)];
+      else if (kind === 255) {
+        locals = r.list(r.u2(), type);
+        stack = r.list(r.u2(), type);
+      }
+    }
+    offset += delta + 1;
+    return { offset, locals, stack };
+  });
+}
+
+function readCode(r: Reader, constants: ConstantPool, initial: VerificationType[]): Code {
+  const maxStack = r.u2();
+  const maxLocals = r.u2();
+  const bytes = r.slice(r.u4());
+  const handlers = r.list(r.u2(), () => {
+    const [start, end, handler, type] = [r.u2(), r.u2(), r.u2(), r.u2()];
+    return { start, end, handler, catchType: type === 0 ? null : constants.className(type) };
+  });
+  let frames: Frame[] = [];
+  readAttributes(r, constants, (name) => {
+    if (name === "StackMapTable") frames = readFrames(r, constants, initial);
+  });
+  return { maxStack, maxLocals, bytes, handlers, frames };
+}
+
+export function parseClass(bytes: Uint8Array): ClassFile {
+  try {
+    return readClass(new Reader(bytes));
+  } catch (error) {
+    // DataViewの範囲外の読み取り
+    if (error instanceof RangeError) throw new ClassFormatError("ファイルが途中で終わっている", { cause: error });
+    throw error;
+  }
+}
+
+function readClass(r: Reader): ClassFile {
+  if (r.u4() !== 0xcafebabe) throw new ClassFormatError("classファイルではない");
+  const minor = r.u2();
+  const major = r.u2();
+  if (major >= 56 && minor === 0xffff) throw new ClassFormatError("プレビュー機能を使うclassファイルには対応しない");
+  // 版56からは、プレビュー機能を使わなければマイナー番号は必ず0
+  if (major < 45 || major > MAX_MAJOR || (major >= 56 && minor !== 0)) {
+    throw new ClassFormatError(`対応しないclassファイルの版: ${major}.${minor}`);
+  }
+  const constants = readConstants(r);
+  const flags = r.u2();
+  const name = constants.className(r.u2());
+  const superIndex = r.u2();
+  const interfaces = r.list(r.u2(), () => constants.className(r.u2()));
+  const member = (): Member => ({ flags: r.u2(), name: constants.utf8(r.u2()), descriptor: constants.utf8(r.u2()) });
+  const fields = r.list(r.u2(), () => {
+    const field = member();
+    readAttributes(r, constants, () => {});
+    return field;
+  });
+  const methods = r.list(r.u2(), () => {
+    const method: Method = member();
+    readAttributes(r, constants, (attribute) => {
+      if (attribute === "Code") method.code = readCode(r, constants, initialLocals(name, method));
+    });
+    return method;
+  });
+  readAttributes(r, constants, () => {});
+  if (r.at !== r.bytes.length) throw new ClassFormatError("ファイルの末尾に余分なデータがある");
+  return {
+    major,
+    minor,
+    flags,
+    name,
+    superName: superIndex === 0 ? null : constants.className(superIndex),
+    interfaces,
+    fields,
+    methods,
+    constants,
+  };
+}
+
+/** メソッドの引数と戻り値の型。1つの型は "I" や "Ljava/lang/String;" や "[[J" の形 */
+export function parseDescriptor(descriptor: string): { params: string[]; result: string } {
+  const match = /^\(((?:\[*(?:[BCDFIJSZ]|L[^;]+;))*)\)(V|\[*(?:[BCDFIJSZ]|L[^;]+;))$/.exec(descriptor);
+  if (!match) throw new ClassFormatError(`メソッドの型が正しくない: ${descriptor}`);
+  return { params: match[1]!.match(/\[*(?:[BCDFIJSZ]|L[^;]+;)/g) ?? [], result: match[2]! };
+}
+
+function verificationType(type: string): VerificationType {
+  switch (type[0]) {
+    case "J": return { kind: "long" };
+    case "D": return { kind: "double" };
+    case "F": return { kind: "float" };
+    case "L": return { kind: "object", className: type.slice(1, -1) };
+    case "[": return { kind: "object", className: type };
+    default: return { kind: "int" };
+  }
+}

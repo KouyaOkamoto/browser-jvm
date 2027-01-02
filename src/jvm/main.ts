@@ -1,18 +1,84 @@
-// 自作JVMの入口。フェーズ0ではclassを実行せず、未実装のエラーで必ず落とす。
-import { appendFileSync } from "node:fs";
+// 自作JVMをNodeで動かす入口。
+import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { JavaThrowable, Jvm, UnimplementedCall, type Natives } from "./jvm.ts";
 
 const EXIT_UNIMPLEMENTED = 70;
 
-const [option, , mainClass] = process.argv.slice(2);
-if (option !== "-cp" || !mainClass) {
-  console.error("使い方: node src/jvm/main.ts -cp ディレクトリ メインクラス [引数...]");
+const argv = process.argv.slice(2);
+let classPath: string | undefined;
+let nativesFile: string | undefined;
+let alwaysDispatch = false;
+while (argv[0]?.startsWith("-")) {
+  if (argv[0] === "--always-dispatch") {
+    alwaysDispatch = true;
+    argv.shift();
+    continue;
+  }
+  const [option, value] = argv.splice(0, 2);
+  if (option === "-cp") classPath = value;
+  else if (option === "--natives") nativesFile = value;
+  else classPath = undefined;
+}
+const [mainClass] = argv;
+if (!classPath || !mainClass) {
+  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--natives ファイル.ts] -cp ディレクトリ メインクラス [引数...]");
   process.exit(2);
 }
 
-const method = `${mainClass}.main`;
-// 比較コマンドが結果を読み取るための記録
-if (process.env.BROWSER_JVM_RECORD) {
-  appendFileSync(process.env.BROWSER_JVM_RECORD, JSON.stringify({ type: "unimplemented", method }) + "\n");
+/** 比較コマンドが結果を読み取るための記録 */
+function record(line: object): void {
+  const file = process.env.BROWSER_JVM_RECORD;
+  if (file) appendFileSync(file, JSON.stringify(line) + "\n");
 }
-console.error(`browser-jvm: 未実装: ${method}`);
-process.exit(EXIT_UNIMPLEMENTED);
+
+let output = "";
+function flush(): void {
+  const bytes = Buffer.from(output, "utf8");
+  for (let at = 0; at < bytes.length; ) at += writeSync(1, bytes, at);
+  output = "";
+}
+function write(text: string): void {
+  output += text;
+  if (output.length > 65536) flush();
+}
+
+const natives: Natives = nativesFile ? (await import(pathToFileURL(resolve(nativesFile)).href)).default(write) : {};
+const directories = classPath.split(":");
+const jvm = new Jvm({
+  natives,
+  alwaysDispatch,
+  findClass(name) {
+    const file = directories.map((directory) => join(directory, `${name}.class`)).find((path) => existsSync(path));
+    return file ? readFileSync(file) : undefined;
+  },
+});
+
+let exitCode = 0;
+try {
+  await jvm.runMain(mainClass);
+} catch (error) {
+  if (error instanceof UnimplementedCall) {
+    record({ type: "unimplemented", method: error.method });
+    flush();
+    console.error(`browser-jvm: ${error.message}`);
+    process.exit(EXIT_UNIMPLEMENTED);
+  }
+  // それ以外は自作JVMの不具合なので、終了を記録せずに落ちる
+  if (!(error instanceof JavaThrowable)) {
+    flush();
+    throw error;
+  }
+  record({
+    type: "uncaught",
+    thread: "main",
+    throwable: [{ class: error.className, message: error.javaMessage }],
+  });
+  flush();
+  console.error(`Exception in thread "main" ${error.message}`);
+  exitCode = 1;
+}
+flush();
+record({ type: "exit", code: exitCode });
+process.exit(exitCode);
