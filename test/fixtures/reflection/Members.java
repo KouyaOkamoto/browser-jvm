@@ -55,6 +55,10 @@ public class Members {
         report("static欄", () -> Shape.class.getDeclaredField("made").get(null));
         report("ない", () -> Square.class.getMethod("nothing", int.class));
         report("非公開", () -> String.class.getDeclaredMethod("coder").invoke("a"));
+        report("他人の非公開", () -> Stranger.class.getDeclaredMethod("hidden").invoke(null));
+        // ないクラスを1度探した後でも、定義できる。2度は定義できない
+        byte[] made = java.lang.classfile.ClassFile.of().build(java.lang.constant.ClassDesc.of("Made"), builder -> {});
+        for (int i = 0; i < 2; i++) report("クラスの定義", () -> java.lang.invoke.MethodHandles.lookup().defineClass(made));
         report("開けない", () -> { String.class.getDeclaredField("value").setAccessible(true); return null; }, "@[0-9a-f]+");
         report("配列", () -> { Object a = Array.newInstance(int.class, 3); Array.set(a, 1, (byte) 5); return Array.getInt(a, 1) + " " + Array.getLength(a) + " " + Array.get(a, 1).getClass(); });
         report("配列の例外", () -> { Array.set(new int[1], 0, "x"); return null; });
@@ -75,4 +79,9 @@ public class Members {
         System.out.println(Arrays.stream(Map.class.getDeclaredClasses()).map(Class::getName).toList() + " " + Map.Entry.class.getDeclaringClass());
         System.out.println(Arrays.toString(Square.class.getDeclaredMethod("widen", long.class, byte.class, char.class, float.class).getParameters()));
     }
+}
+
+/** Membersとは、入れ子の関係にないクラス */
+class Stranger {
+    private static String hidden() { return "見えてはいけない"; }
 }

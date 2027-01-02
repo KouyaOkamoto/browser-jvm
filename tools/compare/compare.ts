@@ -10,6 +10,8 @@ const root = new URL("../../", import.meta.url).pathname;
 const jdk = (tool: string) => join(root, ".toolchain/jdk/bin", tool);
 
 export interface Program {
+  /** 作業ディレクトリ。省くと、比較する側と同じ */
+  cwd?: string;
   classPath: string;
   mainClass: string;
   args: string[];
@@ -145,6 +147,7 @@ export async function runTarget(target: Target, program: Program, timeoutMs = 30
     const recordPath = join(work, "record.jsonl");
     const [file, ...args] = target.command(program, recordPath);
     const child = spawn(file!, args, {
+      cwd: program.cwd,
       env: childEnv({ BROWSER_JVM_RECORD: recordPath }),
       stdio: ["ignore", "pipe", "pipe"],
     });

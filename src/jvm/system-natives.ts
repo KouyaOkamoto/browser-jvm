@@ -22,7 +22,6 @@ const PLATFORM_PROPERTIES: Record<string, string> = {
   sun_cpu_endian: "little",
   sun_io_unicode_encoding: "UnicodeLittle",
   sun_jnu_encoding: "UTF-8",
-  user_dir: "/",
   user_home: "/",
   user_name: "user",
 };
@@ -36,6 +35,11 @@ const PLATFORM_PROPERTY_ORDER = [
   "sun_io_unicode_encoding", "sun_jnu_encoding", "sun_os_patch_level", "user_dir", "user_home", "user_name",
 ];
 export const JAVA_HOME = "/java";
+/**
+ * 作業ディレクトリ。クラスパスの "." はここを指す。
+ * "/" にすると、どの絶対パスもクラスパスの中にあることになるので、ほかと重ならない場所にする
+ */
+export const workingDirectory = (vm: NativeAccess): string => vm.properties["user.dir"] ?? "/app";
 /** JVMが用意するシステムプロパティ。利用者の指定で上書きできる */
 const VM_PROPERTIES: Record<string, string> = {
   "java.home": JAVA_HOME,
@@ -71,7 +75,7 @@ export function systemNatives(vm: NativeAccess): Natives {
   return {
     "jdk/internal/misc/PreviewFeatures.isPreviewEnabled()Z": () => 0,
     "jdk/internal/util/SystemProps$Raw.platformProperties()[Ljava/lang/String;": () =>
-      strings(PLATFORM_PROPERTY_ORDER.map((name) => PLATFORM_PROPERTIES[name])),
+      strings(PLATFORM_PROPERTY_ORDER.map((name) => (name === "user_dir" ? workingDirectory(vm) : PLATFORM_PROPERTIES[name]))),
     "jdk/internal/util/SystemProps$Raw.vmProperties()[Ljava/lang/String;": () =>
       strings([...Object.entries({ ...VM_PROPERTIES, ...vm.properties }).flat(), undefined, undefined]),
     "java/lang/System.setIn0(Ljava/io/InputStream;)V": setStream("in", "InputStream"),
