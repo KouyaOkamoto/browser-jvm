@@ -2,7 +2,7 @@
 
 AIを使った開発の実例として、フェーズごとの時間、判断、不具合、間違いを残す。作業の状況は[STATUS.md](STATUS.md)、計画は[PLAN.md](PLAN.md)。
 
-PRをマージするたびに更新する。最終更新は2027-01-02 15:13で、フェーズ2の途中。
+PRをマージするたびに更新する。最終更新は2027-01-02 15:35で、フェーズ2の途中。
 
 ## 読み方
 
@@ -22,13 +22,13 @@ PRをマージするたびに更新する。最終更新は2027-01-02 15:13で�
 | 完了（`main` へのマージ） | 01-02 11:27 | 01-02 12:44 | 未完了 |
 | 開始から完了まで | 9時間34分 | 1時間12分 | 未完了 |
 | Koyaさんの回答、承認、マージ待ち（会話） | 31分 | 14分 | 約2分 |
-| Koyaさんのレビュー依頼待ち（会話、チャンネル） | 約8時間30分 | 約14分 | 不明（下の行と合わせて約28分） |
-| **Koyaさんを待った時間の合計** | **約9時間** | **約28分** | **不明（2分〜30分）** |
-| 別セッションのレビュー（会話、チャンネル） | 約11分 | 約18分 | 不明 |
-| マージしたPR | 11本 | 5本 | 5本 |
+| Koyaさんのレビュー依頼待ち（会話、チャンネル） | 約8時間30分 | 約14分 | 約2分と、内訳が不明の11分の一部 |
+| **Koyaさんを待った時間の合計** | **約9時間** | **約28分** | **4分〜15分（内訳が不明のため）** |
+| 別セッションのレビュー（会話、チャンネル） | 約11分 | 約18分 | 約26分と、内訳が不明の11分の一部 |
+| マージしたPR | 11本 | 5本 | 7本 |
 | Koyaさんの承認や判断 | 13回 | 3回 | 3回 |
-| 見つかった不具合 | 12件 | 9件 | 14件 |
-| テスト（合格／失敗／スキップ） | 36／0／0 | 58／0／0 | 87／0／0 |
+| 見つかった不具合 | 12件 | 9件 | 15件 |
+| テスト（合格／失敗／スキップ） | 36／0／0 | 58／0／0 | 98／0／0 |
 | 未実装nativeの残り | 対象外 | 対象外 | 700個のうち559個 |
 | 標準ライブラリの配布サイズ | 対象外 | 対象外 | 6.48MB（圧縮後） |
 
@@ -40,14 +40,14 @@ PRをマージするたびに更新する。最終更新は2027-01-02 15:13で�
 | --- | --- | --- | --- | --- |
 | 本物のJavaとの比較テスト | 0 | 1 | 9 | 10 |
 | その他のCI | 0 | 0 | 0 | 0 |
-| 別セッションのレビュー | 10 | 6 | 2 | 18 |
+| 別セッションのレビュー | 10 | 6 | 3 | 19 |
 | Koyaさんの指摘 | 0 | 0 | 0 | 0 |
 | 手元（比較以外のテスト、AI自身の気づき） | 2 | 2 | 3 | 7 |
-| 合計 | 12 | 9 | 14 | 35 |
+| 合計 | 12 | 9 | 15 | 36 |
 
-- CIは45回動き（15:07時点）、失敗は0回だった。CIで初めて見つかった不具合もない。
+- CIは50回動き（15:33時点）、失敗は0回だった。CIで初めて見つかった不具合もない。
 - フェーズ0は自作JVMがまだ動かないので、不具合はすべて比較コマンドのもの。
-- フェーズ2の14件は、見つかったPRの中で直した。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)はまだマージしていないので、件数は増えることがある。
+- フェーズ2の15件のうち、1件は直していない（下の「不具合」）。残りは、見つかったPRの中で直した。
 
 ## フェーズ0：土台と実現性の確認
 
@@ -155,11 +155,12 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 
 | 止まっていた時間（会話） | 長さ | 待っていたもの |
 | --- | --- | --- |
-| 14:29〜14:59 | 30分 | #18〜#23のレビューと、#18と#19の承認。承認は14:31に届いた。レビューが依頼された時刻は、実装したAIには分からない |
+| 14:29〜14:59 | 30分 | #18〜#23のレビューと、[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)の承認。承認（14:31）まで2分、レビューの依頼（14:33。チャンネル）まで2分、その後26分 |
+| 15:14〜15:25 | 11分 | [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)の再レビュー。依頼の時刻は、実装したAIには分からない |
 
 ### PRと判断
 
-マージしたPRは5本（[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)〜[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)）。すべてAIがマージした（会話）。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)は未マージ。
+マージしたPRは7本（[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)〜[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)）。すべてAIがマージした（会話）。
 
 | # | 時刻 | Koyaさんの承認や判断 | 出典 |
 | --- | --- | --- | --- |
@@ -167,10 +168,10 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 | 2 | 14:30 | 既存テストの期待値を変える[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)のマージを、レビューで問題がなければという条件で承認 | チャンネル、会話 |
 | 3 | 15:02 | [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)のレビューの指摘を、違いとして書き残すのではなく、直すと判断 | チャンネル |
 
-- [#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューを1回依頼した（12:52。チャンネルのみ）。#18〜#23のレビューは14:59に投稿された。
+- [#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューを1回依頼した（12:52。チャンネルのみ）。#18〜#23のレビューは14:33に依頼され（チャンネルのみ）、14:59に投稿された。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)の再レビューは15:25に投稿され、どちらも問題なし。
 - **期待値の変更：** [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は、既存テストの期待値を変える。「未実装で落ちる」と確かめていたプログラムが動くようになったためで、本物との一致を確かめるテストに移した。
 
-### 不具合（ここまで14件）
+### 不具合（ここまで15件）
 
 - **比較テスト 9件**
   - `null` の定数の型を間違え、Wasmが不正になる（[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)、会話）。
@@ -181,7 +182,8 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
   - 見つからない配列のクラスと、型の記述子を渡したときの、`ClassNotFoundException` のメッセージが違う。原因が別なので2件（[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)、会話）。
   - `StackTraceElement` にモジュールの版が入らない（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)、会話）。
   - 捕捉されなかった例外をJavaのハンドラに渡すときに、引数が抜けて内部エラーになる（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)、会話）。
-- **レビュー 2件**
+- **レビュー 3件**
+  - NUL文字を含む名前を `Class.forName` で探すと、本物にはない2行がスタックトレースに出る（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)の再レビュー）。**直していない。** [STATUS.md](STATUS.md)に残した。
   - `Class.forName` が失敗したときのスタックトレースから、メソッドが2つ抜ける（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)）。
   - 深すぎる継承に上限の検査がない。設計の段階で[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューが上限を指摘した。実装で内部エラーになることを確かめ、[`255aef0`](https://github.com/KouyaOkamoto/browser-jvm/commit/255aef0839af39dcae3bae9e055b0f2fc8c23e54)で直した。
 - **手元 3件**
@@ -210,7 +212,8 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 | [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)（マージ済み） | 69 | 0 | 0 |
 | [#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)（マージ済み） | 77 | 0 | 0 |
 | [#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)（マージ済み） | 87 | 0 | 0 |
-| [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)（未マージ、手元） | 97 | 0 | 0 |
+| [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)（マージ済み、手元） | 97 | 0 | 0 |
+| [#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)（マージ済み） | 98 | 0 | 0 |
 
 ### 未実装nativeの残りと配布サイズ
 
