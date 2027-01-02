@@ -1,0 +1,711 @@
+{
+  "experiment": "c",
+  "startedAt": "2027-01-01T17:16:52.894Z",
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memoryGiB": 16
+  },
+  "runs": [
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 461.6699999999837,
+          "instantiateMs": 41.839999999967404,
+          "firstCallMs": 69.10500000003958,
+          "totalMs": 572.6149999999907,
+          "memoryMiB": 107.73046875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 455.9550000000163,
+          "instantiateMs": 36.75500000000466,
+          "firstCallMs": 65.6349999999511,
+          "totalMs": 558.3449999999721,
+          "memoryMiB": 107.0859375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 447.49499999999534,
+          "instantiateMs": 38.30999999999767,
+          "firstCallMs": 67.98499999998603,
+          "totalMs": 553.789999999979,
+          "memoryMiB": 107.23046875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 451.00500000000466,
+          "instantiateMs": 40.34500000003027,
+          "firstCallMs": 66.05499999999302,
+          "totalMs": 557.4050000000279,
+          "memoryMiB": 106.51953125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10000,
+          "wasmBytes": 1330616,
+          "compileMs": 483.60999999998603,
+          "instantiateMs": 43.09499999997206,
+          "firstCallMs": 66.89500000001863,
+          "totalMs": 593.5999999999767,
+          "memoryMiB": 106.57421875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 71.24499999999534,
+          "instantiateMs": 10.270000000018626,
+          "firstCallMs": 40.84499999997206,
+          "totalMs": 122.35999999998603,
+          "memoryMiB": 18.484375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 61.53499999997439,
+          "instantiateMs": 15.14000000001397,
+          "firstCallMs": 40.03000000002794,
+          "totalMs": 116.7050000000163,
+          "memoryMiB": 18.83203125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 63.3300000000163,
+          "instantiateMs": 14.044999999983702,
+          "firstCallMs": 40.27500000002328,
+          "totalMs": 117.65000000002328,
+          "memoryMiB": 18.69921875
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 74.33500000002095,
+          "instantiateMs": 10.054999999993015,
+          "firstCallMs": 40.320000000006985,
+          "totalMs": 124.71000000002095,
+          "memoryMiB": 18.234375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1000,
+          "wasmBytes": 728616,
+          "compileMs": 66.05000000004657,
+          "instantiateMs": 9.589999999967404,
+          "firstCallMs": 41.0449999999837,
+          "totalMs": 116.68499999999767,
+          "memoryMiB": 18.4140625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 13.215000000025611,
+          "instantiateMs": 6.739999999990687,
+          "firstCallMs": 86.73999999999069,
+          "totalMs": 106.69500000000698,
+          "memoryMiB": 9.7734375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 12.835000000020955,
+          "instantiateMs": 6.48499999998603,
+          "firstCallMs": 56.22499999997672,
+          "totalMs": 75.5449999999837,
+          "memoryMiB": 9.27734375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 12.835000000020955,
+          "instantiateMs": 4.489999999990687,
+          "firstCallMs": 42.28000000002794,
+          "totalMs": 59.60500000003958,
+          "memoryMiB": 8.8125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 12.165000000037253,
+          "instantiateMs": 4.3549999999813735,
+          "firstCallMs": 41.125,
+          "totalMs": 57.64500000001863,
+          "memoryMiB": 8.91015625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 100
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 100,
+          "wasmBytes": 667516,
+          "compileMs": 12.450000000011642,
+          "instantiateMs": 4.419999999983702,
+          "firstCallMs": 42.73000000003958,
+          "totalMs": 59.600000000034925,
+          "memoryMiB": 8.81640625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 4.169999999983702,
+          "instantiateMs": 4.835000000020955,
+          "firstCallMs": 36.98999999999069,
+          "totalMs": 45.99499999999534,
+          "memoryMiB": 10.71484375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 4.559999999997672,
+          "instantiateMs": 4.465000000025611,
+          "firstCallMs": 41.36499999999069,
+          "totalMs": 50.39000000001397,
+          "memoryMiB": 6.62890625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 4.625,
+          "instantiateMs": 7.760000000009313,
+          "firstCallMs": 65.64000000001397,
+          "totalMs": 78.02500000002328,
+          "memoryMiB": 10.2578125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.949999999953434,
+          "instantiateMs": 4.464999999967404,
+          "firstCallMs": 37.01000000000931,
+          "totalMs": 45.42499999993015,
+          "memoryMiB": 10.59765625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 1000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 10,
+          "wasmBytes": 678815,
+          "compileMs": 3.8049999999348074,
+          "instantiateMs": 4.435000000055879,
+          "firstCallMs": 36.875,
+          "totalMs": 45.11499999999069,
+          "memoryMiB": 10.53125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.7600000000093132,
+          "instantiateMs": 4.09499999997206,
+          "firstCallMs": 38.41500000003725,
+          "totalMs": 45.27000000001863,
+          "memoryMiB": 10.390625
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 3.084999999962747,
+          "instantiateMs": 5.85999999998603,
+          "firstCallMs": 53.75500000000466,
+          "totalMs": 62.699999999953434,
+          "memoryMiB": 10.375
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.73499999998603,
+          "instantiateMs": 3.5949999999720603,
+          "firstCallMs": 34.41500000003725,
+          "totalMs": 40.74499999999534,
+          "memoryMiB": 10.3125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 3.3699999999953434,
+          "instantiateMs": 4.804999999934807,
+          "firstCallMs": 35.690000000060536,
+          "totalMs": 43.86499999999069,
+          "memoryMiB": 10.3203125
+        }
+      }
+    },
+    {
+      "params": {
+        "functions": 10000,
+        "perModule": 10000
+      },
+      "result": {
+        "engine": "Chrome 159.0.8154.112",
+        "checks": [
+          {
+            "name": "10000個の関数が、すべて正しい結果を返す",
+            "pass": true
+          },
+          {
+            "name": "モジュールをまたいで関数を続けて呼べる",
+            "pass": true
+          }
+        ],
+        "measurements": {
+          "modules": 1,
+          "wasmBytes": 680436,
+          "compileMs": 2.2799999999115244,
+          "instantiateMs": 3.5600000000558794,
+          "firstCallMs": 34.949999999953434,
+          "totalMs": 40.78999999992084,
+          "memoryMiB": 10.33203125
+        }
+      }
+    }
+  ]
+}
