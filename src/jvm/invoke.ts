@@ -30,8 +30,13 @@ export function box(vm: NativeAccess, descriptor: string, value: unknown): JavaO
 export function unbox(vm: NativeAccess, object: Reference, descriptor: string): unknown {
   const name = object && vm.classNameOf(object);
   const from = Object.keys(BOXES).find((key) => BOXES[key] === name);
-  if (!from || (from !== descriptor && !WIDENING[from]?.includes(descriptor))) return undefined;
-  const value = vm.getField(object!, name!, "value", from) as number | bigint;
+  if (!from) return undefined;
+  return convert(vm.getField(object!, name!, "value", from) as number | bigint, from, descriptor);
+}
+
+/** 基本型の値を、同じか広い型に変える。変換できなければundefined */
+export function convert(value: number | bigint, from: string, descriptor: string): number | bigint | undefined {
+  if (from !== descriptor && !WIDENING[from]?.includes(descriptor)) return undefined;
   if (kindOf(from) === kindOf(descriptor)) return value;
   if (kindOf(descriptor) === "l") return BigInt(value);
   return typeof value === "bigint" && descriptor === "F" ? floatOf(value) : Number(value);

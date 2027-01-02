@@ -62,6 +62,12 @@ export function reflectionNatives(vm: NativeAccess): Natives {
     bytes.forEach((byte, i) => vm.setElement(array, i, byte));
     return array;
   };
+  const optionalBytes = (bytes: Uint8Array | undefined) => (bytes ? byteArray(bytes) : null);
+  const reflectedMethod = (executable: JavaObject): Method => {
+    const kind = vm.classNameOf(executable);
+    const className = nameOf(vm.getField(executable, kind, "clazz", "Ljava/lang/Class;") as JavaObject);
+    return vm.classFile(className)!.methods[vm.getField(executable, kind, "slot", "I") as number]!;
+  };
   const classArray = (mirrors: JavaObject[]) => arrayOf("java/lang/Class", mirrors);
   const arrayOf = (name: string, items: JavaObject[]) => {
     const array = vm.newArray(`[L${name};`, items.length);
@@ -189,7 +195,7 @@ export function reflectionNatives(vm: NativeAccess): Natives {
     },
     "java/lang/Class.isRecord0()Z": (type: JavaObject) => {
       const file = vm.classFile(nameOf(type));
-      return Number(file?.superName === "java/lang/Record" && (file.flags & ACC_FINAL) !== 0 && file.isRecord);
+      return Number(file?.superName === "java/lang/Record" && (file.flags & ACC_FINAL) !== 0 && file.recordComponents !== undefined);
     },
     "java/lang/Class.getGenericSignature0()Ljava/lang/String;": function* (type: JavaObject): Task<Reference> {
       const signature = vm.classFile(nameOf(type))?.signature;
@@ -198,7 +204,8 @@ export function reflectionNatives(vm: NativeAccess): Natives {
     "java/lang/Class.forName0(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;": function* (
       name: Reference, initialize: number, loader: Reference,
     ): Task<JavaObject> {
-      if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
+      const isPlatform = loader !== null && vm.classNameOf(loader) === "jdk/internal/loader/ClassLoaders$PlatformClassLoader";
+      if (loader !== null && !isPlatform && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
       if (name === null) return yield* vm.throwNew("java/lang/NullPointerException", null);
       const text = vm.text(name)!;
       const className = text.replaceAll(".", "/");
@@ -208,7 +215,9 @@ export function reflectionNatives(vm: NativeAccess): Natives {
       // 名前として使えない形なら、本物もクラスローダーに聞かずに例外を投げる
       const isName = element !== "" && !/[/;[]|^\.|\.\./.test(element);
       const isFound = (isName || isPrimitiveArray) && vm.hasClass(className);
-      const isVisible = loader !== null || isPrimitiveArray || vm.isBase(element.replaceAll(".", "/"));
+      const elementName = element.replaceAll(".", "/");
+      // プラットフォームのクラスローダーは、アプリのクラスローダーのモジュールも探すが、クラスパスは探さない
+      const isVisible = isPrimitiveArray || (isPlatform ? vm.isInModule(elementName) : loader !== null || vm.loaderOf(elementName) === null);
       if (!isFound || !isVisible) {
         // アプリのクラスローダーなら、loadClassに探させる。見つからないので、中で例外が投げられる
         if (loader !== null && isName) {
@@ -228,9 +237,47 @@ export function reflectionNatives(vm: NativeAccess): Natives {
       return pool;
     },
     ...constantPoolNatives(vm),
-    "java/lang/Class.getRawAnnotations()[B": (type: JavaObject) => {
-      const annotations = vm.classFile(nameOf(type))?.annotations;
-      return annotations ? byteArray(annotations) : null;
+    "java/lang/Class.getRawAnnotations()[B": (type: JavaObject) => optionalBytes(vm.classFile(nameOf(type))?.annotations),
+    "java/lang/Class.getRawTypeAnnotations()[B": (type: JavaObject) => optionalBytes(vm.classFile(nameOf(type))?.typeAnnotations),
+    "java/lang/reflect/Field.getTypeAnnotationBytes0()[B": (field: JavaObject) => optionalBytes(reflectedField(vm, field).field.typeAnnotations),
+    "java/lang/reflect/Executable.getTypeAnnotationBytes0()[B": (executable: JavaObject) => optionalBytes(reflectedMethod(executable).typeAnnotations),
+    "java/lang/reflect/Executable.getParameters0()[Ljava/lang/reflect/Parameter;": function* (executable: JavaObject): Task<Reference> {
+      const PARAMETER = "java/lang/reflect/Parameter";
+      const { parameters } = reflectedMethod(executable);
+      if (!parameters) return null;
+      yield* vm.initialize(PARAMETER);
+      const made: JavaObject[] = [];
+      for (const [index, { name, flags }] of parameters.entries()) {
+        const object = vm.allocate(PARAMETER);
+        const set = (field: string, descriptor: string, value: unknown) => vm.setField(object, PARAMETER, field, descriptor, value);
+        if (name !== undefined) set("name", "Ljava/lang/String;", vm.intern(name));
+        set("modifiers", "I", flags);
+        set("executable", "Ljava/lang/reflect/Executable;", executable);
+        set("index", "I", index);
+        made.push(object);
+      }
+      return arrayOf(PARAMETER, made);
+    },
+    "java/lang/Class.getRecordComponents0()[Ljava/lang/reflect/RecordComponent;": function* (type: JavaObject): Task<JavaObject> {
+      const COMPONENT = "java/lang/reflect/RecordComponent";
+      yield* vm.initialize(COMPONENT);
+      yield* vm.initialize(METHOD);
+      const { recordComponents = [], methods } = vm.classFile(nameOf(type))!;
+      const made: JavaObject[] = [];
+      for (const { name, descriptor, signature, annotations, typeAnnotations } of recordComponents) {
+        const object = vm.allocate(COMPONENT);
+        const set = (field: string, descriptor: string, value: unknown) => vm.setField(object, COMPONENT, field, descriptor, value);
+        set("clazz", "Ljava/lang/Class;", type);
+        set("name", "Ljava/lang/String;", vm.intern(name));
+        set("type", "Ljava/lang/Class;", vm.typeMirror(descriptor));
+        const slot = methods.findIndex((each) => each.name === name && each.descriptor === `()${descriptor}`);
+        if (slot >= 0) set("accessor", "Ljava/lang/reflect/Method;", yield* newExecutable(METHOD, type, methods[slot]!, slot));
+        if (signature) set("signature", "Ljava/lang/String;", yield* vm.newString(signature));
+        set("annotations", "[B", optionalBytes(annotations));
+        set("typeAnnotations", "[B", optionalBytes(typeAnnotations));
+        made.push(object);
+      }
+      return arrayOf(COMPONENT, made);
     },
     "java/lang/Class.getDeclaredMethods0(Z)[Ljava/lang/reflect/Method;": (type: JavaObject, publicOnly: number) =>
       declaredExecutables(METHOD, type, publicOnly),
