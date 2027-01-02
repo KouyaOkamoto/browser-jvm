@@ -72,11 +72,13 @@ PRはすべて `phase-2` に出す。後のブランチは前のブランチの�
 
 - `invokedynamic`（ラムダ、ふつうの文字列の連結など）、メソッドハンドル、`VarHandle` の呼び出しはフェーズ3で作る。その命令まで進むと「未実装」で落ちる。`Arrays.sort(int[])` と `AtomicReference.compareAndSet` も、中で使っているので落ちる。テストの文字列の連結は、`javac` の `-XDstringConcat=inline` で使わない形にしている。
 - プログラムの引数は「未実装」で落ちる。
-- 未実装のnativeの一覧は `npm run natives` で出る。今は700個のうち571個が未実装。プログラムが読み込んだクラスの分だけなら、`src/jvm/main.ts` に `--missing-natives` を付ける。
+- 未実装のnativeの一覧は `npm run natives` で出る。プログラムが読み込んだクラスの分だけなら、`src/jvm/main.ts` に `--missing-natives` を付ける。
 - `notify` と `notifyAll` は、ロックを持っているかを確かめない。弱い参照は消えない（[ADR 0006](adr/0006-boot-and-unsafe.md)）。
 - `synchronized` は、スレッドが1つなので `null` の確認だけをしている。ロックの取り合いはフェーズ4で作る。
 - 利用者が作ったクラスローダーで、クラスを定義することはできない（`ClassLoader.defineClass` が未実装）。アプリのクラスは、JVMが直接探す。メソッドとコンストラクタのリフレクションは未実装。
-- ファイルシステムがないので、見つからないクラスを `ClassLoader.loadClass` で探すと「未実装」で落ちる。`Class.forName` は本物と同じ `ClassNotFoundException` になる。
+- ファイルシステムがないので、`java.base` 以外のモジュールのパッケージ（`java.sql` など）のクラスを `Class.forName` や `loadClass` で探すと「未実装」で落ちる。それ以外の見つからないクラスは、スタックトレースまで本物と一致する。
+- `Math.exp`、`sin`、`pow` などは、最後の桁が本物と違うことがある。本物はJVM内蔵の計算を使い、自作JVMは `java.base` の `StrictMath` と同じコードを動かすため。Javaの仕様が許す誤差の範囲で、`StrictMath` の結果は一致する（PR #21のレビューで見つかった）。
+- `String.format` と `printf`、`replaceAll` の多く、`enum` の `valueOf`、`EnumMap` は、リフレクションやラムダを使うので「未実装」で落ちる。
 - シャットダウンフックと `System.exit` は「未実装」で落ちる。
 - 起動に約1.5秒かかる（Node、手元）。ほとんどは、約600個のクラスをWasmに変換して作る時間。プログラムを1つ動かすたびに起動するので、ランダムテスト1,000個は約4分かかる。
 - 存在しないメソッドやクラスを使ったときは、`NoSuchMethodError` などではなく「未実装」になる。
