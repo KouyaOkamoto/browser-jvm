@@ -16,7 +16,7 @@ PRはすべて `phase-1` に出す。後のブランチは前のブランチの�
 | --- | --- | --- | --- |
 | 1 | classファイルの解析（`StackMapTable` を含む） | `claude/phase1-01-classfile` | PR #12。レビュー待ち |
 | 2 | メソッドからWasmへの変換、4つの数値型の演算と比較と型変換、分岐、ループ、switch、再帰、staticメソッド呼び出し | `claude/phase1-02-translate` | PR #13。レビュー待ち |
-| 3 | ランダムな計算プログラム1,000個での比較（NodeとChrome） | `claude/phase1-03-random` | レビュー待ち |
+| 3 | ランダムな計算プログラム1,000個での比較（NodeとChrome） | `claude/phase1-03-random` | PR #14。レビュー待ち |
 | 4 | `phase-1` から `main` へのPRと、フェーズ1の報告 | `phase-1` | 未着手 |
 
 ## Koyaさんの決定
