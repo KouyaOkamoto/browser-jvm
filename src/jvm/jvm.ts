@@ -302,7 +302,7 @@ export class Jvm {
   /** Classのオブジェクトに、モジュールとクラスローダーを入れる。まだ起動の途中なら、できたときに入れ直す */
   #placeMirror(mirror: JavaObject, name: string): void {
     // 配列は要素の型と同じ所に入る。intなどの型はjava.baseに入る
-    const element = name.startsWith("[") ? /^\[+L(.*);$/.exec(name)?.[1] : name;
+    const element = name.startsWith("[") ? /^\[+L(.*);$/.exec(name)?.[1] : this.#files.has(name) ? name : undefined;
     const home = this.#homeOf(element ?? "java/lang/Object");
     const loader = element === undefined ? null : this.#loaderOf(element);
     const module = home?.module

@@ -24,6 +24,11 @@ public class OtherModules {
                 }
             }
         }
+        try {
+            Class.forName("java.sql.NoSuchClass");
+        } catch (ClassNotFoundException e) {
+            e.printStackTrace(System.out);
+        }
         System.out.println(Level.parse("WARNING").intValue() + " " + Level.INFO);
         System.out.println(new Timestamp(0).getNanos());
         Object[] values = {new Timestamp(0), Level.INFO, "文字", new OtherModules()};
