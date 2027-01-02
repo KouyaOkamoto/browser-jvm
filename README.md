@@ -45,3 +45,11 @@ npm run random -- 最初の種 個数
 ```bash
 npm run natives
 ```
+
+## 標準ライブラリの配布サイズ
+
+`java.base` の全体と、`println` だけのプログラムが読み込むクラスについて、大きさを測ります。圧縮に時間がかかり、手元では約4分でした。
+
+```bash
+npm run size
+```

@@ -20,9 +20,30 @@ PRはすべて `phase-2` に出す。後のブランチは前のブランチの�
 | 2 | オブジェクト、フィールド、配列、継承、インターフェース、キャスト、クラスの初期化 | PR #18。既存テストの期待値を変えるので、レビューとKoyaさんの承認待ち |
 | 3 | 例外の送出と捕捉、JVMが投げる例外のメッセージ、スタックトレース（[ADR 0005](adr/0005-exceptions.md)）。文字列の定数と `Class` オブジェクトの基本も、例外に必要なので一緒に作った | PR #19。既存テストの期待値を変えるので、レビューとKoyaさんの承認待ち |
 | 4 | `java.base` の起動（`System.initPhase1`）、`Class` の情報、`Unsafe`、未実装nativeの一覧の自動出力（[ADR 0006](adr/0006-boot-and-unsafe.md)）。`String`、`HashMap`、`ArrayList`、`BigDecimal` が本物と一致する | PR #21。レビュー待ち。#18と#19の上に積んでいる |
-| 5 | `java.base` の起動を最後まで進める（モジュールとクラスローダー）。`System.out.println` での日本語の出力、`getStackTrace()` と `printStackTrace()`、捕捉されなかった例外の表示 | PRのレビュー待ち。#21の上に積んでいる |
-| 6 | 4つの完了条件のテスト（NodeとChrome）、標準ライブラリの配布サイズの計測 | 未着手 |
+| 5 | `java.base` の起動を最後まで進める（モジュールとクラスローダー）。`System.out.println` での日本語の出力、`getStackTrace()` と `printStackTrace()`、捕捉されなかった例外の表示 | PR #22。レビュー待ち。#21の上に積んでいる |
+| 6 | 4つの完了条件のテスト（NodeとChrome）、標準ライブラリの配布サイズの計測 | PRのレビュー待ち。#22の上に積んでいる |
 | 7 | `phase-2` から `main` へのPRと、ゲート2の報告 | 未着手 |
+
+## ゲート2の材料
+
+フェーズ2の完了条件と、それを確かめるテスト。どれもNodeで本物のJava 25と比べ、下の2つ目と、1つ目と3つ目の主なプログラムはChromeでも比べている。
+
+| 完了条件 | テスト |
+| --- | --- |
+| 無改造の `System.out.println` で日本語が出る | `test/console.test.ts`（`HelloWorld`、`PrintPath`、classファイルの比較） |
+| `String`、`HashMap`、`ArrayList`、`BigDecimal` が一致する | `test/library.test.ts` |
+| 例外のメッセージとスタックトレースのメソッド名が一致する | `test/exceptions.test.ts`、`test/console.test.ts`（`StackTraces`、`UncaughtChain`） |
+| 未実装nativeの一覧が自動で出る | `test/natives.test.ts`、`npm run natives` |
+
+- **nativeの数：** `java.base` の700個のうち、実装済み141個（うち一部だけ2個）、未実装559個。`HelloWorld` が読み込むクラスの分だけなら、未実装は100個で、どれも呼ばれない。
+- **配布サイズ（`npm run size`）：** 1つにまとめて圧縮した値。今の自作JVMは、classファイルを配ってブラウザの中で変換する。変換後のWasmを配る場合も、定数やリフレクションのためにclassファイルが要る。
+
+| 対象 | クラスの数 | そのまま (MB) | gzip (MB) | Brotli (MB) |
+| --- | --- | --- | --- | --- |
+| java.baseの全体、classファイル | 7,428 | 29.72 | 9.91 | 6.48 |
+| java.baseの全体、変換後のWasm | 7,428 | 47.42 | 7.90 | 4.05 |
+| `HelloWorld` が読み込むクラス、classファイル | 842 | 5.59 | 2.09 | 1.46 |
+| `HelloWorld` が読み込むクラス、変換後のWasm | 842 | 8.08 | 1.54 | 0.90 |
 
 ## Koyaさんの決定
 
@@ -44,7 +65,7 @@ PRはすべて `phase-2` に出す。後のブランチは前のブランチの�
 
 ## 次の一手
 
-- タスク6へ進む。
+- #18〜#23のレビューと承認を待ち、番号順にマージする。そのあとタスク7（ゲート2の報告）へ進む。
 - フェーズ1の「未実装で落ちる」ことを確かめるテストは、機能ができると期待値が変わる。その変更を含むPRは、Koyaさんの承認を待つ。
 
 ## 未解決の問題
