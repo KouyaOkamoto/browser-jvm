@@ -72,8 +72,12 @@ export interface ClassFile {
   constants: ConstantPool;
 }
 
+export const ACC_PRIVATE = 0x0002;
 export const ACC_STATIC = 0x0008;
+export const ACC_SYNCHRONIZED = 0x0020;
 export const ACC_NATIVE = 0x0100;
+export const ACC_INTERFACE = 0x0200;
+export const ACC_ABSTRACT = 0x0400;
 
 const MAX_MAJOR = 69;
 
@@ -110,12 +114,19 @@ class Reader {
 /** 変形UTF-8。U+0000は2バイト、BMPの外の文字はサロゲートごとに3バイトで書かれる */
 function decodeUtf8(bytes: Uint8Array): string {
   let out = "";
-  for (let i = 0; i < bytes.length; ) {
+  let i = 0;
+  /** 2バイト目より後のバイトの、下位6ビット */
+  const rest = () => {
+    const byte = bytes[i++];
+    if (byte === undefined || byte >> 6 !== 0b10) throw new ClassFormatError("変形UTF-8の文字が途中で終わっている");
+    return byte & 0x3f;
+  };
+  while (i < bytes.length) {
     const a = bytes[i++]!;
-    if (a < 0x80) out += String.fromCharCode(a);
-    else if (a >> 5 === 0b110) out += String.fromCharCode(((a & 0x1f) << 6) | (bytes[i++]! & 0x3f));
+    if (a > 0 && a < 0x80) out += String.fromCharCode(a);
+    else if (a >> 5 === 0b110) out += String.fromCharCode(((a & 0x1f) << 6) | rest());
     else if (a >> 4 === 0b1110) {
-      out += String.fromCharCode(((a & 0x0f) << 12) | ((bytes[i++]! & 0x3f) << 6) | (bytes[i++]! & 0x3f));
+      out += String.fromCharCode(((a & 0x0f) << 12) | (rest() << 6) | rest());
     } else throw new ClassFormatError(`変形UTF-8として正しくないバイト: ${a}`);
   }
   return out;
@@ -282,8 +293,11 @@ function readClass(r: Reader): ClassFile {
   if (r.u4() !== 0xcafebabe) throw new ClassFormatError("classファイルではない");
   const minor = r.u2();
   const major = r.u2();
-  if (major < 45 || major > MAX_MAJOR) throw new ClassFormatError(`対応しないclassファイルの版: ${major}.${minor}`);
-  if (minor === 0xffff) throw new ClassFormatError("プレビュー機能を使うclassファイルには対応しない");
+  if (major >= 56 && minor === 0xffff) throw new ClassFormatError("プレビュー機能を使うclassファイルには対応しない");
+  // 版56からは、プレビュー機能を使わなければマイナー番号は必ず0
+  if (major < 45 || major > MAX_MAJOR || (major >= 56 && minor !== 0)) {
+    throw new ClassFormatError(`対応しないclassファイルの版: ${major}.${minor}`);
+  }
   const constants = readConstants(r);
   const flags = r.u2();
   const name = constants.className(r.u2());
