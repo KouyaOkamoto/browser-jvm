@@ -2,7 +2,7 @@
 
 AIを使った開発の実例として、フェーズごとの時間、判断、不具合、間違いを残す。作業の状況は[STATUS.md](STATUS.md)、計画は[PLAN.md](PLAN.md)。
 
-PRをマージするたびに更新する。最終更新は2027-01-02 13:51で、フェーズ2の途中。
+PRをマージするたびに更新する。最終更新は2027-01-02 15:13で、フェーズ2の途中。
 
 ## 読み方
 
@@ -21,16 +21,16 @@ PRをマージするたびに更新する。最終更新は2027-01-02 13:51で�
 | 開始 | 01-02 01:53（会話） | 01-02 11:31（会話） | 01-02 12:47（会話） |
 | 完了（`main` へのマージ） | 01-02 11:27 | 01-02 12:44 | 未完了 |
 | 開始から完了まで | 9時間34分 | 1時間12分 | 未完了 |
-| Koyaさんの回答、承認、マージ待ち（会話） | 31分 | 14分 | 0分 |
-| Koyaさんのレビュー依頼待ち（会話、チャンネル） | 約8時間30分 | 約14分 | 0分 |
-| **Koyaさんを待った時間の合計** | **約9時間** | **約28分** | **0分** |
-| 別セッションのレビュー（会話、チャンネル） | 約11分 | 約18分 | 0分 |
-| マージしたPR | 11本 | 5本 | 1本 |
-| Koyaさんの承認や判断 | 13回 | 3回 | 1回 |
-| 見つかった不具合 | 12件 | 9件 | 8件 |
-| テスト（合格／失敗／スキップ） | 36／0／0 | 58／0／0 | 58／0／0 |
-| 未実装nativeの残り | 対象外 | 対象外 | 未計測 |
-| 標準ライブラリの配布サイズ | 対象外 | 対象外 | 未計測 |
+| Koyaさんの回答、承認、マージ待ち（会話） | 31分 | 14分 | 約2分 |
+| Koyaさんのレビュー依頼待ち（会話、チャンネル） | 約8時間30分 | 約14分 | 不明（下の行と合わせて約28分） |
+| **Koyaさんを待った時間の合計** | **約9時間** | **約28分** | **不明（2分〜30分）** |
+| 別セッションのレビュー（会話、チャンネル） | 約11分 | 約18分 | 不明 |
+| マージしたPR | 11本 | 5本 | 5本 |
+| Koyaさんの承認や判断 | 13回 | 3回 | 3回 |
+| 見つかった不具合 | 12件 | 9件 | 14件 |
+| テスト（合格／失敗／スキップ） | 36／0／0 | 58／0／0 | 87／0／0 |
+| 未実装nativeの残り | 対象外 | 対象外 | 700個のうち559個 |
+| 標準ライブラリの配布サイズ | 対象外 | 対象外 | 6.48MB（圧縮後） |
 
 待ち時間には、`main` へのマージから次のフェーズの承認までの時間（フェーズ0は4分半、フェーズ1は3分）も含む。
 
@@ -38,16 +38,16 @@ PRをマージするたびに更新する。最終更新は2027-01-02 13:51で�
 
 | 方法 | フェーズ0 | フェーズ1 | フェーズ2（途中） | 合計 |
 | --- | --- | --- | --- | --- |
-| 本物のJavaとの比較テスト | 0 | 1 | 5 | 6 |
+| 本物のJavaとの比較テスト | 0 | 1 | 9 | 10 |
 | その他のCI | 0 | 0 | 0 | 0 |
-| 別セッションのレビュー | 10 | 6 | 1 | 17 |
+| 別セッションのレビュー | 10 | 6 | 2 | 18 |
 | Koyaさんの指摘 | 0 | 0 | 0 | 0 |
-| 手元（比較以外のテスト、AI自身の気づき） | 2 | 2 | 2 | 6 |
-| 合計 | 12 | 9 | 8 | 29 |
+| 手元（比較以外のテスト、AI自身の気づき） | 2 | 2 | 3 | 7 |
+| 合計 | 12 | 9 | 14 | 35 |
 
-- CIは38回動き、失敗は0回だった。CIで初めて見つかった不具合もない。
+- CIは45回動き（15:07時点）、失敗は0回だった。CIで初めて見つかった不具合もない。
 - フェーズ0は自作JVMがまだ動かないので、不具合はすべて比較コマンドのもの。
-- フェーズ2の8件は、まだマージしていない[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)で見つかり、そのPRの中で直した。[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)はまだレビューを受けていないので、件数は増えることがある。
+- フェーズ2の14件は、見つかったPRの中で直した。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)はまだマージしていないので、件数は増えることがある。
 
 ## フェーズ0：土台と実現性の確認
 
@@ -151,31 +151,41 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 
 ### 時間
 
-12:47に始めた（会話）。[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)は13:04、[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は13:36（どちらもCIの完了）から承認とレビューを待てる状態だが、その間も次の作業を進めているので、止まった時間は0分。
+12:47に始めた（会話）。[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)は13:04、[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は13:36（どちらもCIの完了）から承認とレビューを待てる状態だったが、その間も次の作業を進めた。
+
+| 止まっていた時間（会話） | 長さ | 待っていたもの |
+| --- | --- | --- |
+| 14:29〜14:59 | 30分 | #18〜#23のレビューと、#18と#19の承認。承認は14:31に届いた。レビューが依頼された時刻は、実装したAIには分からない |
 
 ### PRと判断
 
-マージしたPRは1本（[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)。AIがマージした。会話）。[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は未マージ。
+マージしたPRは5本（[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)〜[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)）。すべてAIがマージした（会話）。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)と[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)は未マージ。
 
 | # | 時刻 | Koyaさんの承認や判断 | 出典 |
 | --- | --- | --- | --- |
 | 1 | 13:25 | この記録を残すことと、フェーズ2の完了報告に3項目を足すことを依頼 | 会話 |
+| 2 | 14:30 | 既存テストの期待値を変える[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)のマージを、レビューで問題がなければという条件で承認 | チャンネル、会話 |
+| 3 | 15:02 | [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)のレビューの指摘を、違いとして書き残すのではなく、直すと判断 | チャンネル |
 
-- [#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューを1回依頼した（12:52。チャンネルのみ）。
-- **承認待ち：** [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は、既存テストの期待値を変える。「未実装で落ちる」と確かめていたプログラムが動くようになったためで、本物との一致を確かめるテストに移した。
+- [#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューを1回依頼した（12:52。チャンネルのみ）。#18〜#23のレビューは14:59に投稿された。
+- **期待値の変更：** [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)と[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)は、既存テストの期待値を変える。「未実装で落ちる」と確かめていたプログラムが動くようになったためで、本物との一致を確かめるテストに移した。
 
-### 不具合（ここまで8件）
+### 不具合（ここまで14件）
 
-- **比較テスト 5件**
+- **比較テスト 9件**
   - `null` の定数の型を間違え、Wasmが不正になる（[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)、会話）。
   - 別のパッケージのクラスを挟むと、メソッドの上書きを間違える（[#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)、会話）。
   - `NullPointerException` のメッセージが、本物と違う場合がある（[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)、会話）。
   - `ClassCastException` のメッセージで、標準ライブラリのクラスをアプリのクラスと間違える（[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)、会話）。
   - 配列の `Class` オブジェクトの情報が足りず、`getSuppressed` が失敗する（[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)、会話）。
-- **レビュー 1件**
+  - 見つからない配列のクラスと、型の記述子を渡したときの、`ClassNotFoundException` のメッセージが違う。原因が別なので2件（[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)、会話）。
+  - `StackTraceElement` にモジュールの版が入らない（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)、会話）。
+  - 捕捉されなかった例外をJavaのハンドラに渡すときに、引数が抜けて内部エラーになる（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)、会話）。
+- **レビュー 2件**
+  - `Class.forName` が失敗したときのスタックトレースから、メソッドが2つ抜ける（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)）。
   - 深すぎる継承に上限の検査がない。設計の段階で[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビューが上限を指摘した。実装で内部エラーになることを確かめ、[`255aef0`](https://github.com/KouyaOkamoto/browser-jvm/commit/255aef0839af39dcae3bae9e055b0f2fc8c23e54)で直した。
-
-- **手元 2件**
+- **手元 3件**
+  - 登録したシャットダウンフックが、黙って動かない（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)）。PRの説明に制限を書いていて気づいた。
   - ランダムテストの生成器が、途中で例外で終わるプログラムを作りすぎる（[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)、会話）。
   - ランダムテストの生成器が、大きすぎてコンパイルできないプログラムを作る（[#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)、会話）。
 
@@ -187,18 +197,25 @@ AIは02:19に「実装と実験はすべて終わった」と報告した（会�
 - **nativeの数え方**（[#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)のレビュー）：[STATUS.md](STATUS.md)に「実際に結び付けられるnativeは約60個」と書いた。まとめて登録される166個が抜けていた。ゲート2の判断材料になる数だった。
 - **この記録の最初の版**（[#20](https://github.com/KouyaOkamoto/browser-jvm/pull/20)のレビュー）：Koyaさんを待った時間を「レビュー待ち」に入れ、不具合4件を数え落とし、設計と文書の誤りを書いていなかった。次の「AIが間違えた場面」に書く。
 
+- **nativeの数え方、2回目**（[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)のレビュー）：`notify` と `notifyAll` は、ロックを持たずに呼ぶと本物と違うのに、「一部だけ実装」に数えていなかった。[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)で直した。
+- **古い数の残り**（[#23](https://github.com/KouyaOkamoto/browser-jvm/pull/23)のレビュー）：[STATUS.md](STATUS.md)に、未実装のnativeの数が2通り書いてあった。
+
+[#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)のレビューは、`Math.exp` などの最後の桁が本物と違うことも見つけた。Javaの仕様が許す範囲なので、不具合には数えず、[STATUS.md](STATUS.md)に書いた。
+
 ### テスト
 
 | 時点 | 合格 | 失敗 | スキップ |
 | --- | --- | --- | --- |
 | [#17](https://github.com/KouyaOkamoto/browser-jvm/pull/17)（マージ済み） | 58 | 0 | 0 |
-| [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)（未マージ） | 69 | 0 | 0 |
-| [#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)（未マージ） | 77 | 0 | 0 |
+| [#18](https://github.com/KouyaOkamoto/browser-jvm/pull/18)（マージ済み） | 69 | 0 | 0 |
+| [#19](https://github.com/KouyaOkamoto/browser-jvm/pull/19)（マージ済み） | 77 | 0 | 0 |
+| [#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)（マージ済み） | 87 | 0 | 0 |
+| [#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)（未マージ、手元） | 97 | 0 | 0 |
 
 ### 未実装nativeの残りと配布サイズ
 
-- **残り数：** 未計測。一覧を自動で出す仕組みをタスク4で作ってから数える。参考として、本物のJava 25が `System.out.println` だけのプログラムで読み込むクラスには、nativeの宣言が336個ある。
-- **配布サイズ：** 未計測。タスク6で測る。
+- **残り数：** `java.base` の700個のうち、実装済み141個（うち一部だけ4個）、未実装559個（`npm run natives`）。
+- **配布サイズ：** `java.base` の全体のclassファイルが29.72MB、Brotliで圧縮して6.48MB。`println` だけのプログラムが読み込む842クラスなら、圧縮して1.46MB（`npm run size`）。
 
 ## AIが間違えた場面
 
@@ -266,6 +283,24 @@ AIが書いたテストとCIは、どの段階でもすべて合格していた�
 - **間違い：** Koyaさんがレビューを依頼するまでの時間（フェーズ0は約8時間30分）を「別セッションのレビュー待ち」に入れた。また、自分で決めた数え方に従わず、不具合4件（フェーズ0のレビュー2件、フェーズ2の手元2件）を数え落とした。「別に書く」とした設計と文書の誤りも書いていなかった。「良く見せるための調整をしない」という依頼に反する結果だった。
 - **気づいた仕組み：** 別セッションのレビュー（[#20](https://github.com/KouyaOkamoto/browser-jvm/pull/20)）。GitHubの記録と1件ずつ照らし合わせて見つけた。
 - **直し方：** 待ち時間を3つに分け、件数を25件から29件に直し、抜けていた誤りを書き足した。
+
+### 本物と違うのに、「本物と同じ」と書いた（フェーズ2）
+
+- **間違い：** `Class.forName` でクラスが見つからないとき、本物は `ClassLoader.loadClass` を呼ぶが、JVMが直接例外を投げる近道をした。例外の種類とメッセージだけを比べ、スタックトレースは比べないまま、[STATUS.md](STATUS.md)に「本物と同じ `ClassNotFoundException` になる」と書いた。
+- **気づいた仕組み：** 別セッションのレビュー（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)）。
+- **直し方：** 近道をやめ、本物と同じく `loadClass` を呼ぶようにした。19通りの名前で、スタックトレースまで比べるテストを先に書いた。
+
+### シャットダウンフックを黙って飛ばした（フェーズ2）
+
+- **間違い：** 登録はできるのに、終了するときに動かなかった。「黙って間違えない」という決まりに反する。同じ種類の間違いは、フェーズ1に続いて2回目。
+- **気づいた仕組み：** AIがPRの説明に制限を書いていて気づいた（[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)、会話）。テストでは見つからなかった。
+- **直し方：** 本物と同じ終了の手順を呼び、スレッドが要るフックは「未実装」で落とすようにした。
+
+### 先に書いたテストを、実装中に書き換えた（フェーズ2）
+
+- **間違い：** [#21](https://github.com/KouyaOkamoto/browser-jvm/pull/21)で1か所、[#22](https://github.com/KouyaOkamoto/browser-jvm/pull/22)で3か所、先に書いた自分のテストを直した。うち3か所は、フェーズ3以降の機能が要る確認を外したか、比べ方がもともと成り立たなかったもの。1か所は、本物でも毎回変わる値を表示していたもの。
+- **気づいた仕組み：** 実装後の失敗で気づいた（会話）。
+- **直し方：** 外した確認の1つは、「未実装で落ちる」ことを確かめるテストに移した。書き換えは、すべてPRの説明に書いた。
 
 ## 不明なもの
 

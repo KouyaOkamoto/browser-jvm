@@ -83,3 +83,17 @@ test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
   t.after(prepared.dispose);
   assert.deepEqual(await runInChrome(prepared), runInJava(prepared));
 });
+
+test("スタックトレースのメソッド名と行番号が、Chromeでも本物と一致する", async (t) => {
+  const names = ["StackTraces", "PrintPath"];
+  const prepared = build(
+    Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
+    INLINE_CONCATENATION,
+  );
+  t.after(prepared.dispose);
+  const actual = await runInChrome(prepared);
+  for (const [i, mainClass] of names.entries()) {
+    const expected = await runTarget(javaTarget, { classPath: join(prepared.directory, "classes"), mainClass, args: [] });
+    assert.deepEqual(actual[i], { stdout: expected.stdout.toString("utf8"), end: "return" });
+  }
+});
