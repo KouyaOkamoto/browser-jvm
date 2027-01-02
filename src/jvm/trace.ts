@@ -2,6 +2,7 @@
 
 import type { ClassFile, Method } from "../classfile/parser.ts";
 import type { TranslatedFunction } from "../translate/class.ts";
+import { external } from "./natives.ts";
 
 /** トレースに必要な、クラスの情報 */
 export interface TracedClass {
@@ -52,6 +53,12 @@ export function captureFrames<C extends TracedClass>(
   }).flat();
 }
 
+/** java.baseが、トレースに出さないと決めているメソッドか。メソッドハンドルの中継などに付いている */
+export const isHiddenMethod = ({ method }: Frame): boolean =>
+  method.annotationTypes.includes("Ljdk/internal/vm/annotation/Hidden;");
+/** トレースに出さないフレームか。隠しクラスのメソッドも出さない */
+export const isHidden = (frame: Frame): boolean => isHiddenMethod(frame) || (frame.owner.file?.isHidden ?? false);
+
 /** Wasmの位置より前で始まる、最後の命令の位置 */
 function instructionAt({ start, positions }: TranslatedFunction, offset: number): number {
   let [low, high] = [0, positions.length / 2];
@@ -76,5 +83,5 @@ export function describeFrame(frame: Frame, module: string): string {
   const where = !method.code
     ? "Native Method"
     : source === undefined ? "Unknown Source" : line === undefined ? source : `${source}:${line}`;
-  return `${module}${owner.name.replaceAll("/", ".")}.${method.name}(${where})`;
+  return `${module}${external(owner.name)}.${method.name}(${where})`;
 }

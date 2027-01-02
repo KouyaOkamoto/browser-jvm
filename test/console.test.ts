@@ -10,13 +10,11 @@ import { javaBase } from "../tools/java-base.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 
 const fixtures = new URL("fixtures/console", import.meta.url).pathname;
-// 文字列の連結に使うinvokedynamicは、フェーズ3で作る
-const INLINE_CONCATENATION = ["-XDstringConcat=inline"];
 let work: string;
 
 before(() => {
   work = mkdtempSync(join(tmpdir(), "bjvm-console-"));
-  compileJava(readdirSync(fixtures).map((name) => join(fixtures, name)), work, [], INLINE_CONCATENATION);
+  compileJava(readdirSync(fixtures).map((name) => join(fixtures, name)), work);
 });
 after(() => rmSync(work, { recursive: true, force: true }));
 
@@ -78,7 +76,6 @@ test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
   const names = ["HelloWorld"];
   const prepared = build(
     Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
-    INLINE_CONCATENATION,
   );
   t.after(prepared.dispose);
   assert.deepEqual(await runInChrome(prepared), runInJava(prepared));
@@ -88,7 +85,6 @@ test("スタックトレースのメソッド名と行番号が、Chromeでも�
   const names = ["StackTraces", "PrintPath"];
   const prepared = build(
     Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")])),
-    INLINE_CONCATENATION,
   );
   t.after(prepared.dispose);
   const actual = await runInChrome(prepared);

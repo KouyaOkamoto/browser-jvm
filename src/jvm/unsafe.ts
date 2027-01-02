@@ -4,11 +4,11 @@
 // 配列の番号は、本物と同じく「先頭の位置＋添字×要素の大きさ」で表す。オブジェクトがnullなら、Javaのオブジェクトの外のメモリを指す。
 // スレッドが1つなので、volatileの読み書きは普通の読み書きと同じで、比較と交換は途中で割り込まれない。
 
-import { ACC_STATIC, type Field } from "../classfile/parser.ts";
+import { ACC_ABSTRACT, ACC_INTERFACE, ACC_STATIC, type Field } from "../classfile/parser.ts";
 import { elementOf, type Element } from "../translate/types.ts";
 import type { JavaObject } from "./heap.ts";
-import { PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
-import { FIELD_MODIFIERS, isTrustedFinal, reflectedField } from "./reflection.ts";
+import { external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
+import { reflectedField } from "./reflection.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 const ARRAY_BASE = 16;
@@ -22,10 +22,6 @@ const TYPES = {
   Boolean: "Z", Byte: "B", Short: "S", Char: "C", Int: "I", Long: "J", Float: "F", Double: "D", Reference: "Ljava/lang/Object;",
 } as const;
 const MEMBER_NAME = "java/lang/invoke/MemberName";
-/** MemberName.flagsの意味 (java.lang.invoke.MethodHandleNatives.Constants) */
-const MEMBER_IS_FIELD = 0x00040000;
-const MEMBER_TRUSTED_FINAL = 0x00200000;
-const REFERENCE_KIND_SHIFT = 24;
 
 /** 記述子から、mirroredNameと同じ形の名前を求める */
 const typeName = (descriptor: string) => PRIMITIVES[descriptor] ?? descriptor.replace(/^L(.*);$/, "$1");
@@ -200,26 +196,6 @@ export function unsafeNatives(vm: NativeAccess): Natives {
     return offsetOf(className, field);
   }
 
-  /** java.lang.invoke.MemberNameが表すフィールドを探し、見つかったクラスとフラグを書き込む */
-  function resolveMember(member: JavaObject): JavaObject | Task<never> {
-    const get = (name: string, descriptor: string) => vm.getField(member, MEMBER_NAME, name, descriptor);
-    const flags = get("flags", "I") as number;
-    const name = vm.text(get("name", "Ljava/lang/String;") as JavaObject)!;
-    if (!(flags & MEMBER_IS_FIELD)) return vm.unimplemented("java/lang/invoke/MethodHandleNatives", "resolve", `メソッド${name}のメソッドハンドル`);
-    const type = vm.mirroredName(get("type", "Ljava/lang/Object;") as JavaObject);
-    const primitive = Object.keys(PRIMITIVES).find((key) => PRIMITIVES[key] === type);
-    const descriptor = primitive ?? (type.startsWith("[") ? type : `L${type};`);
-    const found = vm.findField(vm.mirroredName(get("clazz", "Ljava/lang/Class;") as JavaObject), name, descriptor);
-    if (!found) return vm.throwNew("java/lang/NoSuchFieldError", name);
-    const { owner, field } = found;
-    const isSetter = ((flags >>> REFERENCE_KIND_SHIFT) & 0xf) > 2;
-    const kind = (field.flags & ACC_STATIC ? 2 : 1) + (isSetter ? 2 : 0);
-    const trusted = isTrustedFinal(owner, field) ? MEMBER_TRUSTED_FINAL : 0;
-    const resolved = (field.flags & FIELD_MODIFIERS) | MEMBER_IS_FIELD | trusted | (kind << REFERENCE_KIND_SHIFT);
-    vm.setField(member, MEMBER_NAME, "flags", "I", resolved);
-    vm.setField(member, MEMBER_NAME, "clazz", "Ljava/lang/Class;", vm.mirrorOf(owner.name));
-    return member;
-  }
   function offsetOfMember(member: JavaObject): bigint {
     const get = (name: string, descriptor: string) => vm.getField(member, MEMBER_NAME, name, descriptor) as JavaObject;
     const className = vm.mirroredName(get("clazz", "Ljava/lang/Class;"));
@@ -263,6 +239,13 @@ export function unsafeNatives(vm: NativeAccess): Natives {
       _: unknown, from: Reference, fromOffset: bigint, to: Reference, toOffset: bigint, count: bigint, size: bigint,
     ) => copy(from, Number(fromOffset), to, Number(toOffset), Number(count), Number(size)),
     "shouldBeInitialized0(Ljava/lang/Class;)Z": (_: unknown, type: JavaObject) => Number(!vm.isInitialized(vm.mirroredName(type))),
+    "allocateInstance(Ljava/lang/Class;)Ljava/lang/Object;": function* (_: unknown, type: JavaObject): Task<JavaObject> {
+      const name = vm.mirroredName(type);
+      const file = vm.classFile(name);
+      if (!file || file.flags & (ACC_INTERFACE | ACC_ABSTRACT)) return yield* vm.throwNew("java/lang/InstantiationException", external(name));
+      yield* vm.initialize(name);
+      return vm.allocate(name);
+    },
     "ensureClassInitialized0(Ljava/lang/Class;)V": (_: unknown, type: JavaObject): Task<void> => vm.initialize(vm.mirroredName(type)),
   };
   for (const [name, type] of Object.entries(TYPES)) {
@@ -285,8 +268,6 @@ export function unsafeNatives(vm: NativeAccess): Natives {
   }
   return {
     ...Object.fromEntries(Object.entries(natives).map(([key, native]) => [`${UNSAFE}.${key}`, native])),
-    "java/lang/invoke/MethodHandleNatives.registerNatives()V": () => {},
-    "java/lang/invoke/MethodHandleNatives.resolve(Ljava/lang/invoke/MemberName;Ljava/lang/Class;IZ)Ljava/lang/invoke/MemberName;": resolveMember,
     "java/lang/invoke/MethodHandleNatives.objectFieldOffset(Ljava/lang/invoke/MemberName;)J": offsetOfMember,
     "java/lang/invoke/MethodHandleNatives.staticFieldOffset(Ljava/lang/invoke/MemberName;)J": offsetOfMember,
     "java/lang/invoke/MethodHandleNatives.staticFieldBase(Ljava/lang/invoke/MemberName;)Ljava/lang/Object;": (member: JavaObject) =>

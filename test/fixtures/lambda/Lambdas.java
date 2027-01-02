@@ -96,7 +96,10 @@ public class Lambdas {
             map(List.of("中の例外"), x -> { fail(x); return 0; });
         } catch (IllegalStateException e) {
             // ラムダのために作られたクラスは、本物でもトレースに出ない
-            for (StackTraceElement each : e.getStackTrace()) System.out.println(each);
+            for (StackTraceElement each : e.getStackTrace()) {
+                System.out.println(each);
+                if (each.getMethodName().equals("main")) break;
+            }
         }
         try {
             Supplier<String> broken = ((String) null)::trim;

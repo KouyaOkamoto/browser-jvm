@@ -13,7 +13,15 @@ export type Constant =
   | { tag: "field" | "method" | "interfaceMethod"; classIndex: number; nameAndTypeIndex: number }
   | { tag: "nameAndType"; nameIndex: number; descriptorIndex: number }
   | { tag: "methodHandle"; kind: number; index: number }
-  | { tag: "dynamic" | "invokeDynamic"; bootstrapIndex: number; nameAndTypeIndex: number };
+  | DynamicConstant
+  | (Omit<DynamicConstant, "tag"> & { tag: "invokeDynamic" });
+
+/** 初めて使うときに、ブートストラップメソッドが作る定数 */
+export interface DynamicConstant {
+  tag: "dynamic";
+  bootstrapIndex: number;
+  nameAndTypeIndex: number;
+}
 
 export interface MemberRef {
   className: string;
@@ -71,6 +79,22 @@ export interface Field extends Member {
 
 export interface Method extends Member {
   code?: Code;
+  /** throwsに書いたクラス */
+  exceptions: string[];
+  /** 総称型のシグネチャ */
+  signature?: string;
+  /** RuntimeVisibleAnnotations属性の中身と、そこにある注釈の型 ("Ljava/lang/Deprecated;" の形) */
+  annotations?: Uint8Array;
+  annotationTypes: string[];
+  /** RuntimeVisibleParameterAnnotations属性と、AnnotationDefault属性の中身 */
+  parameterAnnotations?: Uint8Array;
+  annotationDefault?: Uint8Array;
+}
+
+/** invokedynamicの結び付け方。どちらも定数プールの番号 */
+export interface BootstrapMethod {
+  handleIndex: number;
+  argumentIndexes: number[];
 }
 
 /** InnerClasses属性の1行。自分自身のほか、使っているクラスも載る */
@@ -103,6 +127,16 @@ export interface ClassFile {
   enclosingMethod?: { className: string; method?: { name: string; descriptor: string } };
   /** 総称型のシグネチャ */
   signature?: string;
+  /** RuntimeVisibleAnnotations属性の中身 */
+  annotations?: Uint8Array;
+  bootstrapMethods: BootstrapMethod[];
+  /** 自分がネストの親なら省かれる */
+  nestHost?: string;
+  nestMembers: string[];
+  /** sealedでなければ省かれる */
+  permittedSubclasses?: string[];
+  /** 名前で探せない隠しクラスか。nameはJVMの中だけで使う "元の名前.番号" になる */
+  isHidden: boolean;
 }
 
 export const ACC_PUBLIC = 0x0001;
@@ -113,6 +147,7 @@ export const ACC_FINAL = 0x0010;
 /** classファイルのフラグだけにある印。リフレクションでは見えない */
 export const ACC_SUPER = 0x0020;
 export const ACC_SYNCHRONIZED = 0x0020;
+export const ACC_VARARGS = 0x0080;
 export const ACC_NATIVE = 0x0100;
 export const ACC_INTERFACE = 0x0200;
 export const ACC_ABSTRACT = 0x0400;
@@ -193,6 +228,12 @@ export class ConstantPool {
 
   utf8(index: number): string {
     return this.#expect(index, "utf8").value;
+  }
+
+  /** クラスの定数1つだけの名前を変える。同じ文字列を使うほかの定数には影響しない */
+  renameClass(index: number, name: string): void {
+    this.#expect(index, "class");
+    this.#entries[index] = { tag: "class", index: this.#entries.push({ tag: "utf8", value: name }) - 1 };
   }
 
   className(index: number): string {
@@ -331,9 +372,27 @@ function readCode(r: Reader, constants: ConstantPool, initial: VerificationType[
   return { maxStack, maxLocals, bytes, handlers, frames, lines, variables };
 }
 
-export function parseClass(bytes: Uint8Array): ClassFile {
+/** 注釈を読み、型の名前を返す。値は読み飛ばす */
+function readAnnotation(r: Reader, constants: ConstantPool): string {
+  const type = constants.utf8(r.u2());
+  const skipValue = (): void => {
+    const tag = String.fromCharCode(r.u1());
+    if (tag === "e") r.slice(4);
+    else if (tag === "@") readAnnotation(r, constants);
+    else if (tag === "[") r.list(r.u2(), skipValue);
+    else r.slice(2);
+  };
+  r.list(r.u2(), () => {
+    r.slice(2);
+    skipValue();
+  });
+  return type;
+}
+
+/** hiddenSuffixを渡すと、隠しクラスとして読み、名前の後に付ける */
+export function parseClass(bytes: Uint8Array, hiddenSuffix?: string): ClassFile {
   try {
-    return readClass(new Reader(bytes));
+    return readClass(new Reader(bytes), hiddenSuffix);
   } catch (error) {
     // DataViewの範囲外の読み取り
     if (error instanceof RangeError) throw new ClassFormatError("ファイルが途中で終わっている", { cause: error });
@@ -341,7 +400,7 @@ export function parseClass(bytes: Uint8Array): ClassFile {
   }
 }
 
-function readClass(r: Reader): ClassFile {
+function readClass(r: Reader, hiddenSuffix?: string): ClassFile {
   if (r.u4() !== 0xcafebabe) throw new ClassFormatError("classファイルではない");
   const minor = r.u2();
   const major = r.u2();
@@ -352,7 +411,10 @@ function readClass(r: Reader): ClassFile {
   }
   const constants = readConstants(r);
   const flags = r.u2();
-  const name = constants.className(r.u2());
+  const nameIndex = r.u2();
+  // 自分を指す定数だけが隠しクラスを指す。型の記述子にある同じ名前は、別のクラスを指す
+  if (hiddenSuffix !== undefined) constants.renameClass(nameIndex, constants.className(nameIndex) + hiddenSuffix);
+  const name = constants.className(nameIndex);
   const superIndex = r.u2();
   const interfaces = r.list(r.u2(), () => constants.className(r.u2()));
   const member = (): Member => ({ flags: r.u2(), name: constants.utf8(r.u2()), descriptor: constants.utf8(r.u2()) });
@@ -366,9 +428,17 @@ function readClass(r: Reader): ClassFile {
     return field;
   });
   const methods = r.list(r.u2(), () => {
-    const method: Method = member();
-    readAttributes(r, constants, (attribute) => {
+    const method: Method = { ...member(), exceptions: [], annotationTypes: [] };
+    readAttributes(r, constants, (attribute, length) => {
       if (attribute === "Code") method.code = readCode(r, constants, initialLocals(name, method));
+      else if (attribute === "Exceptions") method.exceptions = r.list(r.u2(), () => constants.className(r.u2()));
+      else if (attribute === "Signature") method.signature = constants.utf8(r.u2());
+      else if (attribute === "RuntimeVisibleAnnotations") {
+        method.annotations = r.slice(length);
+        const annotations = new Reader(method.annotations);
+        method.annotationTypes = annotations.list(annotations.u2(), () => readAnnotation(annotations, constants));
+      } else if (attribute === "RuntimeVisibleParameterAnnotations") method.parameterAnnotations = r.slice(length);
+      else if (attribute === "AnnotationDefault") method.annotationDefault = r.slice(length);
     });
     return method;
   });
@@ -377,10 +447,22 @@ function readClass(r: Reader): ClassFile {
   let innerClasses: InnerClass[] = [];
   let enclosingMethod: ClassFile["enclosingMethod"];
   let signature: string | undefined;
-  readAttributes(r, constants, (attribute) => {
+  let annotations: Uint8Array | undefined;
+  let bootstrapMethods: BootstrapMethod[] = [];
+  let nestHost: string | undefined;
+  let nestMembers: string[] = [];
+  let permittedSubclasses: string[] | undefined;
+  readAttributes(r, constants, (attribute, length) => {
     if (attribute === "SourceFile") sourceFile = constants.utf8(r.u2());
     else if (attribute === "Signature") signature = constants.utf8(r.u2());
+    else if (attribute === "RuntimeVisibleAnnotations") annotations = r.slice(length);
     else if (attribute === "Record") isRecord = true;
+    else if (attribute === "NestMembers") nestMembers = r.list(r.u2(), () => constants.className(r.u2()));
+    else if (attribute === "PermittedSubclasses") permittedSubclasses = r.list(r.u2(), () => constants.className(r.u2()));
+    else if (attribute === "NestHost") nestHost = constants.className(r.u2());
+    else if (attribute === "BootstrapMethods") {
+      bootstrapMethods = r.list(r.u2(), () => ({ handleIndex: r.u2(), argumentIndexes: r.list(r.u2(), () => r.u2()) }));
+    }
     else if (attribute === "InnerClasses") {
       innerClasses = r.list(r.u2(), () => {
         const [inner, outer, simpleName, innerClassFlags] = [r.u2(), r.u2(), r.u2(), r.u2()];
@@ -413,6 +495,12 @@ function readClass(r: Reader): ClassFile {
     innerClasses,
     enclosingMethod,
     signature,
+    annotations,
+    bootstrapMethods,
+    nestHost,
+    nestMembers,
+    permittedSubclasses,
+    isHidden: hiddenSuffix !== undefined,
   };
 }
 

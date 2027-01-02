@@ -5,6 +5,7 @@ import {
   ACC_INTERFACE,
   ACC_NATIVE,
   ACC_STATIC,
+  ACC_VARARGS,
   parseDescriptor,
   type ClassFile,
   type MemberRef,
@@ -19,12 +20,16 @@ import {
   defineSharedTypes,
   FUNCTIONS,
   HEADER_CLASS,
+  HEADER_LOCK,
   kindOf,
   nullableClass,
   nullableObject,
   OBJECT,
   signOf,
+  TARGET,
+  TARGET_FIELDS,
   wasmType,
+  type Kind,
 } from "./types.ts";
 
 /** ほかのメソッドへの参照。Wasmのコードは、配列の添字で実行時に問い合わせる */
@@ -37,6 +42,8 @@ export interface TranslatedClass {
   references: Reference[];
   /** ほかのクラスの名前。referencesと同じように、添字で問い合わせる */
   classNames: string[];
+  /** invokedynamicと、型の変わるnativeメソッドの呼び出し。中身は定数プールの番号 */
+  callSites: number[];
   /** nativeメソッド。インポートのnativeの番号に対応する */
   natives: Method[];
   /** 変換できなかったメソッドや命令。そこまで進んだときに、この配列の添字を渡して失敗する */
@@ -94,6 +101,13 @@ const IMPORTS = {
   /** 多次元配列の長さを、外側から1つずつ渡す */
   pushDimension: [[t.i32], []],
   newMultiArray: [[t.i32], [nullableObject]],
+  /** 定数を作るタスクと、callSitesの相手を決めるタスク。決まった後に、相手と追加の引数を聞く */
+  constant: [[t.i32], [t.externref]],
+  link: [[t.i32], [t.externref]],
+  linkedMethod: [[t.i32], [t.funcref]],
+  appendix: [[t.i32], [nullableObject]],
+  /** メソッドハンドルが指すインターフェースのメソッドを、オブジェクトのクラスの番号から探す */
+  lookupTarget: [[t.i32, t.i32], [t.funcref]],
 } as const satisfies Record<string, readonly [readonly Bytes[], readonly Bytes[]]>;
 export type ImportName = keyof typeof IMPORTS;
 const TASK_RESULTS = { i: "intResult", l: "longResult", f: "floatResult", d: "doubleResult" } as const;
@@ -104,6 +118,16 @@ export const INTRINSICS: Record<string, Bytes> = {
   "java/lang/Float.intBitsToFloat(I)F": op.f32ReinterpretI32,
   "java/lang/Double.doubleToRawLongBits(D)J": op.i64ReinterpretF64,
   "java/lang/Double.longBitsToDouble(J)D": op.f64ReinterpretI64,
+};
+
+export const METHOD_HANDLE = "java/lang/invoke/MethodHandle";
+/** その場でWasmの命令にする、MethodHandleのメソッド */
+export const INLINE_CALLS = ["invokeBasic", "linkToStatic", "linkToSpecial", "linkToVirtual", "linkToInterface"];
+/** INLINE_CALLSの、nativeメソッドとしてのキー */
+export const INLINE_NATIVES = INLINE_CALLS.map((name) => `${METHOD_HANDLE}.${name}([Ljava/lang/Object;)Ljava/lang/Object;`);
+/** 最初の値。初めて使うときに本当の値を入れる */
+const ZERO: Record<Kind, number[]> = {
+  i: op.i32Const(0), l: op.i64Const(0n), f: op.f32Const(0), d: op.f64Const(0n), a: op.refNull(OBJECT),
 };
 
 const classIdOf = (object: readonly number[]): number[] => [
@@ -127,12 +151,15 @@ class ClassTranslator implements Linker {
   readonly #imports = {} as Record<ImportName, number>;
   readonly #references: Reference[] = [];
   readonly #classNames: string[] = [];
+  readonly #callSites: number[] = [];
   readonly #natives: Method[];
   readonly #unimplemented: TranslatedClass["unimplemented"] = [];
   readonly #own = new Map<string, { method: Method; index: number }>();
   /** 変換した命令から呼ぶ、モジュールの中の小さな関数。メソッドの後に定義する */
   readonly #helpers: { type: number; locals: Bytes[]; body: number[] }[] = [];
   readonly #helperNumbers = new Map<string, number>();
+  /** callLinkedの相手を入れるグローバル変数 */
+  readonly #linkedGlobals = new Map<string, { plain: number; extended: number; appendix: number }>();
   readonly #firstHelper: number;
   /** タスクを動かすWasmの関数 (src/jvm/heap.ts) */
   readonly #run: number;
@@ -201,6 +228,7 @@ class ClassTranslator implements Linker {
       functions,
       references: this.#references,
       classNames: this.#classNames,
+      callSites: this.#callSites,
       natives: this.#natives,
       unimplemented: this.#unimplemented,
     };
@@ -402,6 +430,131 @@ class ClassTranslator implements Linker {
     return this.#cachedObject(`mirror ${name}`, "java/lang/Class", () => [
       ...op.i32Const(this.#classNumber(name)), ...this.call("mirror"),
     ]);
+  }
+
+  computedConstant(index: number, kind: Kind): number[] {
+    const type = wasmType[kind];
+    return op.call(
+      this.#helper(`constant ${index}`, [], [type], () => {
+        const value = this.#m.global(type, ZERO[kind]);
+        // nullも正しい値なので、済んだかどうかは別に覚える
+        const done = this.#m.global(t.i32, op.i32Const(0));
+        return [
+          ...op.globalGet(done), ...op.i32Eqz,
+          ...op.ifStart(),
+          ...op.i32Const(index), ...this.call("constant"), ...op.localTee(0), ...op.call(this.#run),
+          ...(kind === "a" ? [] : [...op.drop, ...op.localGet(0), ...this.call(TASK_RESULTS[kind])]), ...op.globalSet(value),
+          ...op.i32Const(1), ...op.globalSet(done),
+          ...op.end,
+          ...op.globalGet(value),
+        ];
+      }, [t.externref]),
+    );
+  }
+
+  polymorphic({ className, name }: MemberRef): "inline" | "linked" | undefined {
+    if (className !== METHOD_HANDLE && className !== "java/lang/invoke/VarHandle") return undefined;
+    // 名前が同じなら1つしかなく、Object[]を受け取ると宣言されている (JVM仕様 2.9.3)
+    const isPolymorphic = this.#find(className).methods.some(
+      (method) => method.name === name && method.flags & ACC_NATIVE && method.flags & ACC_VARARGS,
+    );
+    if (!isPolymorphic) return undefined;
+    return className === METHOD_HANDLE && INLINE_CALLS.includes(name) ? "inline" : "linked";
+  }
+
+  #kindsType(kinds: readonly Kind[], result: string): number {
+    return this.#typeOf(kinds.map((kind) => wasmType[kind]), result === "V" ? [] : [wasmType[kindOf(result)]]);
+  }
+
+  /** スタックの上のオブジェクトから、参照のフィールドを順にたどる */
+  #follow(...path: [className: string, name: string, descriptor: string][]): number[] {
+    return path.flatMap(([className, name, descriptor]) => {
+      const { type, index } = this.field({ className, name, descriptor, isInterface: false }, false);
+      return [...op.refCast(type), ...op.structGet(type, index)];
+    });
+  }
+
+  callTarget(name: string, kinds: readonly Kind[], result: string, locals: readonly number[]): number[] {
+    const isBasic = name === "invokeBasic";
+    const count = isBasic ? locals.length : locals.length - 1;
+    const type = this.#kindsType(kinds.slice(0, count), result);
+    const member = (): number[] => [
+      ...this.#follow(["java/lang/invoke/MemberName", "method", "Ljava/lang/invoke/ResolvedMethodName;"]),
+      ...op.structGet(OBJECT, HEADER_LOCK), ...op.refCast(TARGET),
+    ];
+    const receiverClass = [...op.localGet(0), ...op.structGet(OBJECT, HEADER_CLASS)];
+    const find = this.#helper(
+      `target ${name}`, [nullableObject, nullableObject], [t.funcref],
+      () => {
+        const target = op.localGet(2);
+        const form = isBasic
+          ? this.#follow([METHOD_HANDLE, "form", "Ljava/lang/invoke/LambdaForm;"], ["java/lang/invoke/LambdaForm", "vmentry", "Ljava/lang/invoke/MemberName;"])
+          : [];
+        const start = [...op.localGet(1), ...form, ...member(), ...op.localSet(2)];
+        if (name === "linkToVirtual") {
+          return [
+            ...start, ...receiverClass, ...op.structGet(CLASS, CLASS_FIELDS.methods),
+            ...target, ...op.structGet(TARGET, TARGET_FIELDS.slot), ...op.arrayGet(FUNCTIONS),
+          ];
+        }
+        if (name !== "linkToInterface") return [...start, ...target, ...op.structGet(TARGET, TARGET_FIELDS.method)];
+        return [
+          ...start,
+          ...receiverClass, ...target, ...op.structGet(TARGET, TARGET_FIELDS.lastClass), ...op.refEq, ...op.i32Eqz,
+          ...op.ifStart(),
+          ...target, ...target, ...op.structGet(TARGET, TARGET_FIELDS.id), ...classIdOf(op.localGet(0)), ...this.call("lookupTarget"),
+          ...op.structSet(TARGET, TARGET_FIELDS.lastMethod),
+          ...target, ...receiverClass, ...op.structSet(TARGET, TARGET_FIELDS.lastClass),
+          ...op.end,
+          ...target, ...op.structGet(TARGET, TARGET_FIELDS.lastMethod),
+        ];
+      },
+      [t.refNull(TARGET)],
+    );
+    const args = locals.slice(0, count).flatMap((local) => op.localGet(local));
+    // linkToStaticの最初の引数は、オブジェクトとは限らない
+    const receiver = name === "linkToStatic" ? op.refNull(OBJECT) : op.localGet(locals[0]!);
+    const holder = op.localGet(isBasic ? locals[0]! : locals.at(-1)!);
+    return [...args, ...receiver, ...holder, ...op.call(find), ...op.refCast(type), ...op.callRef(type)];
+  }
+
+  callLinked(site: string, constantIndex: number, kinds: readonly Kind[], result: string, locals: readonly number[]): number[] {
+    const plainType = this.#kindsType(kinds, result);
+    const extendedType = this.#kindsType([...kinds, "a"], result);
+    // 追加の引数がなければplain、あればextendedだけに値が入る
+    const known = this.#linkedGlobals.get(site);
+    const globals = known ?? {
+      plain: this.#m.global(t.refNull(plainType), op.refNull(plainType)),
+      extended: this.#m.global(t.refNull(extendedType), op.refNull(extendedType)),
+      appendix: this.#m.global(nullableObject, op.refNull(OBJECT)),
+    };
+    this.#linkedGlobals.set(site, globals);
+    const { plain, extended, appendix } = globals;
+    const link = this.#helper(`link ${site}`, [], [], () => {
+      const number = op.i32Const(this.#callSites.push(constantIndex) - 1);
+      const isMissing = (global: number) => [...op.globalGet(global), ...op.refIsNull];
+      return [
+        ...isMissing(plain), ...isMissing(extended), ...op.i32And, ...op.i32Eqz, ...op.ifStart(), ...op.return, ...op.end,
+        ...number, ...this.call("link"), ...op.call(this.#run), ...op.drop,
+        ...number, ...this.call("appendix"), ...op.globalSet(appendix),
+        ...isMissing(appendix),
+        ...op.ifStart(),
+        ...number, ...this.call("linkedMethod"), ...op.refCast(plainType), ...op.globalSet(plain),
+        ...op.else,
+        ...number, ...this.call("linkedMethod"), ...op.refCast(extendedType), ...op.globalSet(extended),
+        ...op.end,
+      ];
+    });
+    const args = locals.flatMap((local) => op.localGet(local));
+    return [
+      ...op.call(link),
+      ...op.globalGet(plain), ...op.refIsNull,
+      ...op.ifStart(result === "V" ? undefined : wasmType[kindOf(result)]),
+      ...args, ...op.globalGet(appendix), ...op.globalGet(extended), ...op.callRef(extendedType),
+      ...op.else,
+      ...args, ...op.globalGet(plain), ...op.callRef(plainType),
+      ...op.end,
+    ];
   }
 
   field(target: MemberRef, isStatic: boolean): FieldAccess {

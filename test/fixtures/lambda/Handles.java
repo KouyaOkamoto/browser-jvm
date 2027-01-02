@@ -78,6 +78,29 @@ public class Handles {
         MethodHandle upper = lookup.findVirtual(String.class, "toUpperCase", methodType(String.class));
         System.out.println((String) MethodHandles.filterReturnValue(join, upper).invokeExact("abc", 6));
 
+        System.out.println((String) lookup.unreflect(Handles.class.getDeclaredMethod("join", String.class, int.class)).invokeExact("反射", 1)
+            + (String) lookup.unreflect(Handles.class.getDeclaredMethod("greet", String.class)).invokeExact(object, "反射")
+            + ((Handles) lookup.unreflectConstructor(Handles.class.getDeclaredConstructor()).invokeExact()).name
+            + (String) lookup.unreflectGetter(Handles.class.getDeclaredField("name")).invokeExact(object));
+        MutableCallSite site = new MutableCallSite(methodType(String.class, int.class));
+        MethodHandle dynamic = site.dynamicInvoker();
+        site.setTarget(lookup.findStatic(Handles.class, "yes", methodType(String.class, int.class)));
+        System.out.print((String) dynamic.invokeExact(1));
+        site.setTarget(lookup.findStatic(Handles.class, "no", methodType(String.class, int.class)));
+        System.out.println((String) dynamic.invokeExact(1));
+        System.out.println((String) MethodHandles.exactInvoker(join.type()).invokeExact(join, "呼び出し役", 1)
+            + (Object) MethodHandles.invoker(join.type()).invoke(join, "変換", 2));
+        System.out.println((String) join.asSpreader(Object[].class, 2).invokeExact(new Object[] {"広げる", 3})
+            + (String) many.asCollector(Object[].class, 3).invoke(1, 2, 3));
+        System.out.println((String) MethodHandles.foldArguments(join,
+            lookup.findVirtual(String.class, "trim", methodType(String.class)).asType(methodType(void.class, String.class))).invokeExact("畳む", 4));
+        MethodHandle step = lookup.findStatic(Integer.class, "sum", methodType(int.class, int.class, int.class));
+        System.out.println((int) MethodHandles.countedLoop(MethodHandles.constant(int.class, 5), MethodHandles.constant(int.class, 100), step).invokeExact());
+        System.out.println((long) lookup.findVirtual(Long.class, "longValue", methodType(long.class)).asType(methodType(long.class, Object.class)).invokeExact((Object) 7L));
+        int[][] grid = (int[][]) MethodHandles.arrayConstructor(int[][].class).invoke(2);
+        System.out.println(grid.length + " " + (int) MethodHandles.arrayLength(int[][].class).invokeExact(grid));
+        System.out.println(MethodHandles.zero(long.class).invoke() + " " + MethodHandles.identity(char.class).invoke('字'));
+
         VarHandle wide = lookup.findVarHandle(Handles.class, "wide", long.class);
         System.out.println(wide.compareAndSet(object, 1L, 5L) + " " + wide.compareAndSet(object, 1L, 6L) + " " + (long) wide.getAndAdd(object, 10L)
             + " " + (long) wide.getVolatile(object));
@@ -88,6 +111,11 @@ public class Handles {
         counter.setRelease(3);
         System.out.println((int) counter.getAcquire() + " " + count);
 
+        // 用意されていない形の引数を束ねるので、JDKが中でクラスを作る
+        MethodHandle identity = MethodHandles.identity(int.class);
+        for (Object value : new Object[] {(byte) 3, 'x', "字"}) report("広げる変換", () -> System.out.println((Object) identity.invoke(value)));
+        report("リフレクション", () -> MethodHandle.class.getMethod("invoke", Object[].class).invoke(join, (Object) new Object[0]));
+        report("VarHandleのリフレクション", () -> VarHandle.class.getMethod("get", Object[].class).invoke(wide, (Object) new Object[0]));
         report("型が違う", () -> { Object r = join.invokeExact("数", 1); });
         report("変換できない", () -> join.invoke("数", "文字"));
         report("キャスト", () -> join.invoke((Object) 1, 1));

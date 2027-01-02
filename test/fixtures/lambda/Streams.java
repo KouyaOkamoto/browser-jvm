@@ -13,7 +13,7 @@ public class Streams {
         show(people.stream().filter(p -> p.age() > 25).map(Person::name).toList());
         show(people.stream().collect(Collectors.groupingBy(Person::city, TreeMap::new, Collectors.counting())));
         show(people.stream().sorted(Comparator.comparingInt(Person::age).thenComparing(Person::name)).map(Person::name).collect(Collectors.joining("、", "［", "］")));
-        show(people.stream().mapToInt(Person::age).summaryStatistics());
+        show(people.stream().mapToInt(Person::age).summaryStatistics().getAverage());
         show(people.stream().collect(Collectors.partitioningBy(p -> p.city().equals("東京"), Collectors.averagingInt(Person::age))));
         show(people.stream().collect(Collectors.toMap(Person::name, Function.identity(), (a, b) -> a, LinkedHashMap::new)).keySet());
         show(IntStream.rangeClosed(1, 10).filter(x -> x % 3 == 0).boxed().collect(Collectors.toList()));
@@ -29,7 +29,10 @@ public class Streams {
         try {
             people.stream().map(p -> 1 / (p.age() - 25)).toList();
         } catch (ArithmeticException e) {
-            for (StackTraceElement each : e.getStackTrace()) System.out.println(each);
+            for (StackTraceElement each : e.getStackTrace()) {
+                System.out.println(each);
+                if (each.getMethodName().equals("main")) break;
+            }
         }
     }
 }

@@ -13,12 +13,15 @@ import {
   FUNCTIONS,
   HEADER_CLASS,
   HEADER_HASH,
+  HEADER_LOCK,
   newArray,
   nullableClass,
   nullableObject,
   OBJECT,
   type Element,
   storageOf,
+  TARGET,
+  TARGET_FIELDS,
   wasmType,
   kindOf,
 } from "../translate/types.ts";
@@ -38,6 +41,9 @@ export interface Heap {
   /** ヘッダのハッシュ値。まだ決めていなければ0 */
   hash(object: JavaObject): number;
   setHash(object: JavaObject, hash: number): void;
+  /** java.lang.invoke.ResolvedMethodNameに、呼び出し先を入れる。抽象メソッドならmethodはnull */
+  setTarget(holder: JavaObject, method: JavaFunction | null, slot: number, id: number): void;
+  targetMethod(holder: JavaObject): JavaFunction | null;
   arrayLength(array: JavaObject): number;
   setReference(array: JavaObject, index: number, value: JavaObject | null): void;
   newArray(element: Element, info: ClassInfo, length: number): JavaObject;
@@ -88,6 +94,13 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
   ]);
   define("hash", [nullableObject], [t.i32], [...op.localGet(0), ...op.structGet(OBJECT, HEADER_HASH)]);
   define("setHash", [nullableObject, t.i32], [], [...op.localGet(0), ...op.localGet(1), ...op.structSet(OBJECT, HEADER_HASH)]);
+  define("setTarget", [nullableObject, t.funcref, t.i32, t.i32], [], [
+    ...op.localGet(0), ...op.localGet(1), ...op.localGet(2), ...op.localGet(3), ...op.refNull(CLASS), ...op.refNullFunc,
+    ...op.structNew(TARGET), ...op.structSet(OBJECT, HEADER_LOCK),
+  ]);
+  define("targetMethod", [nullableObject], [t.funcref], [
+    ...op.localGet(0), ...op.structGet(OBJECT, HEADER_LOCK), ...op.refCast(TARGET), ...op.structGet(TARGET, TARGET_FIELDS.method),
+  ]);
   const length = [...op.localGet(0), ...op.refCast(ARRAY), ...op.structGet(ARRAY, ARRAY_LENGTH)];
   define("arrayLength", [nullableObject], [t.i32], length);
   const references = arrayTypes("L");

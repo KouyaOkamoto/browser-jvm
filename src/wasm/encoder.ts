@@ -165,6 +165,7 @@ export const op = {
   i64TruncSatF32S: [0xfc, 4],
   i64TruncSatF64S: [0xfc, 6],
   refNullAny: [0xd0, 0x6e],
+  refNullFunc: [0xd0, 0x70],
   refIsNull: [0xd1],
   refNull: (type: number): number[] => [0xd0, ...sleb(type)],
   structNew: (type: number): number[] => [0xfb, 0, ...uleb(type)],

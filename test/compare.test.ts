@@ -222,11 +222,11 @@ test("実行対象が異常終了したら、出力が偶然同じでも一致�
 });
 
 test("自作JVMは、未実装のメソッド名と専用の終了コードで落ちる", async () => {
-  const run = await runTarget(browserJvmTarget, program("Hello"));
+  const run = await runTarget(browserJvmTarget, program("MissingNative"));
   assert.equal(run.exitCode, 70);
-  assert.equal(run.problem, "未実装: Hello.main");
-  assert.match(run.stderr, /未実装: Hello\.main/);
-  assert.equal((await compare(program("Hello"), javaTarget, browserJvmTarget)).verdict, "mismatch");
+  assert.equal(run.problem, "未実装: MissingNative.missing");
+  assert.match(run.stderr, /未実装: MissingNative\.missing/);
+  assert.equal((await compare(program("MissingNative"), javaTarget, browserJvmTarget)).verdict, "mismatch");
 });
 
 test("本物のJavaが起動できないときは、不一致ではなくエラーにする", async () => {
@@ -245,10 +245,10 @@ test("1コマンドで比較でき、結果が終了コードに出る", () => {
   assert.equal(same.status, 0, same.stdout + same.stderr);
   assert.match(same.stdout, /^一致: Hello/);
 
-  const differs = cli("-cp", classes, "Hello");
+  const differs = cli("-cp", classes, "MissingNative");
   assert.equal(differs.status, 1, differs.stdout + differs.stderr);
-  assert.match(differs.stdout, /^不一致: Hello/);
-  assert.match(differs.stdout, /未実装: Hello\.main/);
+  assert.match(differs.stdout, /^不一致: MissingNative/);
+  assert.match(differs.stdout, /未実装: MissingNative\.missing/);
 
   assert.equal(cli("-cp", classes, "NoSuchClass").status, 2);
   assert.equal(cli().status, 2);

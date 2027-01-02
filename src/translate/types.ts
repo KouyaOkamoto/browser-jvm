@@ -32,6 +32,8 @@ export const CLASS_FIELDS = { id: 0, methods: 1 } as const;
 export const HEADER: readonly Bytes[] = [nullableClass, t.i32, t.anyref];
 export const HEADER_CLASS = 0;
 export const HEADER_HASH = 1;
+/** ロック。java.lang.invoke.ResolvedMethodNameだけは、ここに呼び出し先 (TARGET) を入れる */
+export const HEADER_LOCK = 2;
 export const HEADER_SIZE = HEADER.length;
 export const ARRAY_LENGTH = HEADER_SIZE;
 export const ARRAY_DATA = HEADER_SIZE + 1;
@@ -57,6 +59,11 @@ const objectType = (element: Element) => ARRAY + 1 + ELEMENTS.length + ELEMENTS.
 /** 配列のオブジェクトと、その中の要素の並びの型の番号 */
 export const arrayTypes = (element: Element) => ({ object: objectType(element), data: dataType(element) });
 
+/** メソッドハンドルの呼び出し先。docs/adr/0008-method-handles.mdを参照 */
+export const TARGET = ARRAY + 1 + 2 * ELEMENTS.length;
+/** 関数、仮想メソッドの番号、JavaScriptの側の番号と、最後に呼んだインターフェースのメソッド */
+export const TARGET_FIELDS = { method: 0, slot: 1, id: 2, lastClass: 3, lastMethod: 4 } as const;
+
 /** 1つの再帰グループにまとめ、どのモジュールでも同じ型になるようにする */
 export function defineSharedTypes(m: ModuleBuilder): void {
   const first = m.typeGroup([
@@ -66,6 +73,7 @@ export function defineSharedTypes(m: ModuleBuilder): void {
     structType([...HEADER, t.i32], OBJECT),
     ...ELEMENTS.map((element) => arrayType(storageOf(element))),
     ...ELEMENTS.map((element) => structType([...HEADER, t.i32, t.refNull(dataType(element))], ARRAY)),
+    structType([t.funcref, t.i32, t.i32, nullableClass, t.funcref]),
   ]);
   if (first !== CLASS) throw new Error("共有する型は、最初に定義する");
 }

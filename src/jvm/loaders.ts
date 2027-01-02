@@ -2,7 +2,8 @@
 
 import type { JavaObject } from "./heap.ts";
 import type { NativeAccess, Natives } from "./natives.ts";
-import type { Reference } from "./tasks.ts";
+import { bytesOf } from "./method-handles.ts";
+import type { Reference, Task } from "./tasks.ts";
 
 export function loaderNatives(vm: NativeAccess): Natives {
   const nothing = () => {};
@@ -45,13 +46,28 @@ export function loaderNatives(vm: NativeAccess): Natives {
       const className = internal(vm.text(name)!);
       return loader === vm.appLoader() && vm.hasClass(className) && !vm.isBase(className) ? vm.mirrorOf(className) : null;
     },
+    "java/lang/ClassLoader.defineClass1(Ljava/lang/ClassLoader;Ljava/lang/String;[BIILjava/security/ProtectionDomain;Ljava/lang/String;)Ljava/lang/Class;":
+      function* (
+        loader: Reference, _name: Reference, bytes: JavaObject, offset: number, length: number, domain: Reference,
+      ): Task<JavaObject> {
+        if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/ClassLoader", "defineClass1", "利用者のクラスローダー");
+        const mirror = vm.mirrorOf(yield* vm.defineClass(bytesOf(vm, bytes, offset, length), loader === null));
+        vm.setField(mirror, "java/lang/Class", "protectionDomain", "Ljava/security/ProtectionDomain;", domain);
+        return mirror;
+      },
     "jdk/internal/loader/BootLoader.setBootLoaderUnnamedModule0(Ljava/lang/Module;)V": nothing,
     "java/lang/Module.defineModule0(Ljava/lang/Module;ZLjava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)V": (
-      module: JavaObject, _isOpen: number, version: Reference,
+      module: JavaObject, _isOpen: number, version: Reference, _location: Reference, packages: JavaObject,
     ) => {
       vm.moduleVersions.set(module, version);
       const name = vm.text(vm.getField(module, "java/lang/Module", "name", "Ljava/lang/String;") as Reference);
       if (name === "java.base") vm.defineBaseModule(module);
+      // 起動中に定義されるのはJDKのモジュール。java.baseのほかは、まだクラスを読めない
+      if (!vm.isBooted()) return;
+      const loader = vm.getField(module, "java/lang/Module", "loader", "Ljava/lang/ClassLoader;") as Reference;
+      if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Module", "defineModule0", "利用者のクラスローダー");
+      const names = Array.from({ length: vm.arrayLength(packages) }, (_, i) => vm.text(vm.arrayItem(packages, i))!);
+      vm.addPackages(module, loader !== null, names);
     },
     // モジュールの公開範囲は、java.baseのコードが自分で調べる。JVMは、クラスを使うときの検査をまだしていない
     [`java/lang/Module.addReads0(${MODULE}${MODULE})V`]: nothing,
