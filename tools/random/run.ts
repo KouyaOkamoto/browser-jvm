@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { buildTestSupport } from "../../test/support/build.ts";
+import { openImage } from "../../src/jvm/node-image.ts";
 import { compileJava, type Support } from "../compare/compare.ts";
-import { javaBase } from "../java-base.ts";
+import { jdkClasses, jdkHome } from "../java-base.ts";
 import { serve } from "../serve.ts";
 import { executeAll, type Outcome } from "./execute.ts";
 import { generateProgram } from "./generate.ts";
@@ -69,10 +70,11 @@ export const runInNode = ({ names, classes }: Prepared, alwaysDispatch = false):
   executeAll(
     names,
     classes,
-    (name) => {
-      const file = join(javaBase(), `${name}.class`);
+    (module, name) => {
+      const file = join(jdkClasses(), module, `${name}.class`);
       return existsSync(file) ? readFileSync(file) : undefined;
     },
+    openImage(join(jdkHome(), "lib/modules")),
     alwaysDispatch,
   );
 

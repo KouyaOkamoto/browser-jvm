@@ -198,7 +198,8 @@ export function reflectionNatives(vm: NativeAccess): Natives {
     "java/lang/Class.forName0(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;": function* (
       name: Reference, initialize: number, loader: Reference,
     ): Task<JavaObject> {
-      if (loader !== null && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
+      const isPlatform = loader !== null && vm.classNameOf(loader) === "jdk/internal/loader/ClassLoaders$PlatformClassLoader";
+      if (loader !== null && !isPlatform && loader !== vm.appLoader()) return vm.unimplemented("java/lang/Class", "forName0", "利用者のクラスローダー");
       if (name === null) return yield* vm.throwNew("java/lang/NullPointerException", null);
       const text = vm.text(name)!;
       const className = text.replaceAll(".", "/");
@@ -208,7 +209,9 @@ export function reflectionNatives(vm: NativeAccess): Natives {
       // 名前として使えない形なら、本物もクラスローダーに聞かずに例外を投げる
       const isName = element !== "" && !/[/;[]|^\.|\.\./.test(element);
       const isFound = (isName || isPrimitiveArray) && vm.hasClass(className);
-      const isVisible = loader !== null || isPrimitiveArray || vm.isBase(element.replaceAll(".", "/"));
+      const elementName = element.replaceAll(".", "/");
+      // プラットフォームのクラスローダーは、アプリのクラスローダーのモジュールも探すが、クラスパスは探さない
+      const isVisible = isPrimitiveArray || (isPlatform ? vm.isInModule(elementName) : loader !== null || vm.loaderOf(elementName) === null);
       if (!isFound || !isVisible) {
         // アプリのクラスローダーなら、loadClassに探させる。見つからないので、中で例外が投げられる
         if (loader !== null && isName) {

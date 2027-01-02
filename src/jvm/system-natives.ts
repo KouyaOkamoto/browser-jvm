@@ -22,7 +22,6 @@ const PLATFORM_PROPERTIES: Record<string, string> = {
   sun_cpu_endian: "little",
   sun_io_unicode_encoding: "UnicodeLittle",
   sun_jnu_encoding: "UTF-8",
-  user_dir: "/",
   user_home: "/",
   user_name: "user",
 };
@@ -35,9 +34,15 @@ const PLATFORM_PROPERTY_ORDER = [
   "stdin_encoding", "stdout_encoding", "sun_arch_abi", "sun_arch_data_model", "sun_cpu_endian", "sun_cpu_isalist",
   "sun_io_unicode_encoding", "sun_jnu_encoding", "sun_os_patch_level", "user_dir", "user_home", "user_name",
 ];
+export const JAVA_HOME = "/java";
+/**
+ * 作業ディレクトリ。クラスパスの "." はここを指す。
+ * "/" にすると、どの絶対パスもクラスパスの中にあることになるので、ほかと重ならない場所にする
+ */
+export const workingDirectory = (vm: NativeAccess): string => vm.properties["user.dir"] ?? "/app";
 /** JVMが用意するシステムプロパティ。利用者の指定で上書きできる */
 const VM_PROPERTIES: Record<string, string> = {
-  "java.home": "/java",
+  "java.home": JAVA_HOME,
   "java.vm.specification.name": "Java Virtual Machine Specification",
   "java.vm.specification.vendor": "Oracle Corporation",
   "java.vm.specification.version": "25",
@@ -48,6 +53,8 @@ const VM_PROPERTIES: Record<string, string> = {
   "java.class.path": "",
   "java.library.path": "",
   "sun.boot.library.path": "",
+  // JDKのイメージは、ファイルを開かずに、全体がメモリにあるものとして読む
+  "jdk.image.map.all": "true",
 };
 
 const MEMORY = 4n * 1024n * 1024n * 1024n;
@@ -68,7 +75,7 @@ export function systemNatives(vm: NativeAccess): Natives {
   return {
     "jdk/internal/misc/PreviewFeatures.isPreviewEnabled()Z": () => 0,
     "jdk/internal/util/SystemProps$Raw.platformProperties()[Ljava/lang/String;": () =>
-      strings(PLATFORM_PROPERTY_ORDER.map((name) => PLATFORM_PROPERTIES[name])),
+      strings(PLATFORM_PROPERTY_ORDER.map((name) => (name === "user_dir" ? workingDirectory(vm) : PLATFORM_PROPERTIES[name]))),
     "jdk/internal/util/SystemProps$Raw.vmProperties()[Ljava/lang/String;": () =>
       strings([...Object.entries({ ...VM_PROPERTIES, ...vm.properties }).flat(), undefined, undefined]),
     "java/lang/System.setIn0(Ljava/io/InputStream;)V": setStream("in", "InputStream"),
