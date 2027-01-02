@@ -167,21 +167,21 @@ export async function runTarget(target: Target, program: Program, timeoutMs = 30
       if (!records.some((r) => r.type === "exit" && r.code === code)) {
         run.problem = `内部エラーで終了 (終了コード${code})`;
       }
-    } else run.problem = launcherError(run);
+    } else run.problem = javaProblem(run, new Set(records.map((r) => r.type)));
     return run;
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
-/** mainを呼ぶ前にjavaコマンド自身が失敗したときのメッセージ */
-function launcherError(run: Run): string | null {
-  if (run.exitCode !== 1 || run.uncaught.length > 0 || run.stdout.length > 0) return null;
-  return (
-    /^Error: (?:Could not find or load main class|LinkageError occurred while loading main class|Main method|Unable to initialize main class|Non-static main).*$/m.exec(
-      run.stderr,
-    )?.[0] ?? null
-  );
+/** 本物のJavaの結果を基準にできない理由 */
+function javaProblem(run: Run, recorded: Set<string>): string | null {
+  if (recorded.has("launcherFailed")) return /^Error: .*$/m.exec(run.stderr)?.[0] ?? "javaコマンドの起動に失敗";
+  // 0以外で終わるのは、mainが失敗したときか、exitかhaltが呼ばれたときだけ。どちらの記録もなければ漏れている
+  if (run.exitCode !== 0 && !recorded.has("mainUncaught") && !recorded.has("exitRequested")) {
+    return `終了コード${run.exitCode}の理由の記録がない`;
+  }
+  return null;
 }
 
 export async function compare(

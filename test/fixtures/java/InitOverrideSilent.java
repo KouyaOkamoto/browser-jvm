@@ -4,9 +4,16 @@ public class InitOverrideSilent {
         public void printStackTrace() {}
     }
 
+    static class Worker extends Thread {
+        @Override
+        public void run() {
+            throw new RuntimeException("worker");
+        }
+    }
+
     static {
         // mainとは別のスレッドの例外は記録できる。それだけで安心しないことを確かめる
-        Thread worker = new Thread(() -> { throw new RuntimeException("worker"); }, "worker");
+        Thread worker = new Worker();
         worker.start();
         try {
             worker.join();

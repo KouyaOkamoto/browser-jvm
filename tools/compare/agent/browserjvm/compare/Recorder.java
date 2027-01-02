@@ -20,6 +20,7 @@ import java.util.function.Consumer;
  * 捕捉されなかった例外をファイルに記録するエージェント。
  *
  * JVMが捕捉されなかった例外を渡す2つのメソッドの先頭に、記録の呼び出しを足す。
+ * exitとhaltの呼び出しも記録し、どちらの記録もない失敗を比較側で見つけられるようにする。
  * 例外ハンドラは設定しないので、利用者のハンドラの動きは変わらない。
  * ただし、getMessageは素のjavaより1回多く呼ばれ、このクラス自身もリソースとして見える。
  * 起動はjavaコマンドに任せるので、mainの探し方やクラス初期化の順序も変わらない。
@@ -27,13 +28,23 @@ import java.util.function.Consumer;
 public final class Recorder {
     /** getCauseが新しい例外を作り続けるような場合に、記録を打ち切る数 */
     private static final int MAX_THROWABLES = 10_000;
-    private static final byte[] FAILED = "\n{\"type\":\"recordFailed\"}\n".getBytes(StandardCharsets.US_ASCII);
-    // メモリが足りないときでも失敗を書き残せるように、先に開いておく
+    // メモリが足りないときでも書き残せるように、印とファイルは先に用意しておく
+    private static final byte[] FAILED = mark("recordFailed");
+    private static final byte[] MAIN_UNCAUGHT = mark("mainUncaught");
+    private static final byte[] EXIT_REQUESTED = mark("exitRequested");
+    private static final byte[] LAUNCHER_FAILED = mark("launcherFailed");
     private static FileOutputStream file;
+    /** エージェントは、後でmainを呼ぶスレッドで起動される */
+    private static Thread mainThread;
 
     private Recorder() {}
 
+    private static byte[] mark(String type) {
+        return ("\n{\"type\":\"" + type + "\"}\n").getBytes(StandardCharsets.US_ASCII);
+    }
+
     public static void premain(String recordPath, Instrumentation instrumentation) throws Exception {
+        mainThread = Thread.currentThread();
         file = new FileOutputStream(recordPath, true);
         ClassFileTransformer transformer = new ClassFileTransformer() {
             @Override
@@ -51,11 +62,16 @@ public final class Recorder {
                         .aload(0)
                         .invokestatic(RECORDER, "printed", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Throwable)));
                 }
+                if (type == Runtime.class) {
+                    MethodTypeDesc noArguments = MethodTypeDesc.of(ConstantDescs.CD_void);
+                    byte[] exit = insertAtStart(bytes, "exit", "(I)V", code -> code.invokestatic(RECORDER, "exiting", noArguments));
+                    return insertAtStart(exit, "halt", "(I)V", code -> code.invokestatic(RECORDER, "exiting", noArguments));
+                }
                 return null;
             }
         };
         instrumentation.addTransformer(transformer, true);
-        instrumentation.retransformClasses(Thread.class, Throwable.class);
+        instrumentation.retransformClasses(Thread.class, Throwable.class, Runtime.class);
         instrumentation.removeTransformer(transformer);
     }
 
@@ -83,11 +99,39 @@ public final class Recorder {
     }
 
     public static void printed(Throwable thrown) {
-        // JVMから直接呼ばれたときだけ、スタックはこのメソッドとprintStackTraceの2段になる
-        if (new Throwable().getStackTrace().length == 2) record(Thread.currentThread(), thrown);
+        try {
+            // JVMが直接呼んだときだけ、スタックの一番下がprintStackTraceになる
+            StackTraceElement[] stack = new Throwable().getStackTrace();
+            if (!stack[stack.length - 1].getMethodName().equals("printStackTrace")) return;
+        } catch (Throwable failure) {
+            writeMark(FAILED);
+            return;
+        }
+        record(Thread.currentThread(), thrown);
     }
 
-    /** 記録の失敗でプログラムの動きを変えず、失敗したことは必ず書き残す */
+    public static void exiting() {
+        byte[] mark = EXIT_REQUESTED;
+        try {
+            // mainを呼ぶ前のjavaコマンドの失敗も、exitを呼んで終わる
+            for (StackTraceElement frame : new Throwable().getStackTrace()) {
+                if (frame.getClassName().equals("sun.launcher.LauncherHelper")) mark = LAUNCHER_FAILED;
+            }
+        } catch (Throwable failure) {
+            mark = FAILED;
+        }
+        writeMark(mark);
+    }
+
+    private static synchronized void writeMark(byte[] mark) {
+        try {
+            file.write(mark);
+        } catch (Throwable unwritable) {
+            // 何も残らないので、比較側が記録の漏れとして扱う
+        }
+    }
+
+    /** 記録の失敗でプログラムの動きを変えず、失敗したことを書き残す */
     private static synchronized void record(Thread thread, Throwable thrown) {
         try {
             StringBuilder out = new StringBuilder("{\"type\":\"uncaught\",\"thread\":");
@@ -96,6 +140,7 @@ public final class Recorder {
             chain(out, thrown, new IdentityHashMap<>());
             out.append("}\n");
             file.write(out.toString().getBytes(StandardCharsets.US_ASCII));
+            if (thread == mainThread) file.write(MAIN_UNCAUGHT);
         } catch (Throwable failure) {
             try {
                 file.write(FAILED);
