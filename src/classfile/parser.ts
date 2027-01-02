@@ -48,6 +48,10 @@ export interface Code {
   bytes: Uint8Array;
   handlers: Handler[];
   frames: Frame[];
+  /** 命令の位置から行番号への対応。書かれていなければ空 */
+  lines: { start: number; line: number }[];
+  /** デバッグ情報にある変数の名前。書かれていなければ空 */
+  variables: { start: number; end: number; name: string; slot: number }[];
 }
 
 export interface Member {
@@ -56,8 +60,28 @@ export interface Member {
   descriptor: string;
 }
 
+export interface Field extends Member {
+  /** ConstantValue属性の、定数プールでの番号 */
+  constantIndex?: number;
+  /** 総称型のシグネチャ */
+  signature?: string;
+  /** RuntimeVisibleAnnotations属性の中身 */
+  annotations?: Uint8Array;
+}
+
 export interface Method extends Member {
   code?: Code;
+}
+
+/** InnerClasses属性の1行。自分自身のほか、使っているクラスも載る */
+export interface InnerClass {
+  className: string;
+  /** メンバーとして宣言したクラス。ローカルクラスと匿名クラスならnull */
+  outer: string | null;
+  /** ソースコードでの名前。匿名クラスならnull */
+  simpleName: string | null;
+  /** ソースコードどおりのフラグ */
+  flags: number;
 }
 
 export interface ClassFile {
@@ -67,13 +91,27 @@ export interface ClassFile {
   name: string;
   superName: string | null;
   interfaces: string[];
-  fields: Member[];
+  fields: Field[];
   methods: Method[];
   constants: ConstantPool;
+  /** SourceFile属性の、ソースファイルの名前 */
+  sourceFile?: string;
+  /** Record属性があるか */
+  isRecord: boolean;
+  innerClasses: InnerClass[];
+  /** メソッドの中などで宣言したクラスなら、それを囲むクラスとメソッド */
+  enclosingMethod?: { className: string; method?: { name: string; descriptor: string } };
+  /** 総称型のシグネチャ */
+  signature?: string;
 }
 
+export const ACC_PUBLIC = 0x0001;
 export const ACC_PRIVATE = 0x0002;
+export const ACC_PROTECTED = 0x0004;
 export const ACC_STATIC = 0x0008;
+export const ACC_FINAL = 0x0010;
+/** classファイルのフラグだけにある印。リフレクションでは見えない */
+export const ACC_SUPER = 0x0020;
 export const ACC_SYNCHRONIZED = 0x0020;
 export const ACC_NATIVE = 0x0100;
 export const ACC_INTERFACE = 0x0200;
@@ -161,13 +199,16 @@ export class ConstantPool {
     return this.utf8(this.#expect(index, "class").index);
   }
 
+  nameAndType(index: number): { name: string; descriptor: string } {
+    const { nameIndex, descriptorIndex } = this.#expect(index, "nameAndType");
+    return { name: this.utf8(nameIndex), descriptor: this.utf8(descriptorIndex) };
+  }
+
   member(index: number): MemberRef {
     const entry = this.#expect(index, "field", "method", "interfaceMethod");
-    const { nameIndex, descriptorIndex } = this.#expect(entry.nameAndTypeIndex, "nameAndType");
     return {
       className: this.className(entry.classIndex),
-      name: this.utf8(nameIndex),
-      descriptor: this.utf8(descriptorIndex),
+      ...this.nameAndType(entry.nameAndTypeIndex),
       isInterface: entry.tag === "interfaceMethod",
     };
   }
@@ -206,13 +247,13 @@ function readConstants(r: Reader): ConstantPool {
 const readU8 = (r: Reader): bigint => (BigInt(r.u4()) << 32n) | BigInt(r.u4());
 
 /** 属性を順に渡す。読まなかった中身は飛ばす */
-function readAttributes(r: Reader, constants: ConstantPool, visit: (name: string) => void): void {
+function readAttributes(r: Reader, constants: ConstantPool, visit: (name: string, length: number) => void): void {
   for (let n = r.u2(); n > 0; n--) {
     const name = constants.utf8(r.u2());
     const length = r.u4();
     const end = r.at + length;
     if (end > r.bytes.length) throw new ClassFormatError(`属性${name}が途中で終わっている`);
-    visit(name);
+    visit(name, length);
     r.at = end;
   }
 }
@@ -273,10 +314,21 @@ function readCode(r: Reader, constants: ConstantPool, initial: VerificationType[
     return { start, end, handler, catchType: type === 0 ? null : constants.className(type) };
   });
   let frames: Frame[] = [];
+  const lines: Code["lines"] = [];
+  const variables: Code["variables"] = [];
   readAttributes(r, constants, (name) => {
     if (name === "StackMapTable") frames = readFrames(r, constants, initial);
+    else if (name === "LineNumberTable") lines.push(...r.list(r.u2(), () => ({ start: r.u2(), line: r.u2() })));
+    else if (name === "LocalVariableTable") {
+      variables.push(
+        ...r.list(r.u2(), () => {
+          const [start, length, nameIndex, , slot] = [r.u2(), r.u2(), r.u2(), r.u2(), r.u2()];
+          return { start, end: start + length, name: constants.utf8(nameIndex), slot };
+        }),
+      );
+    }
   });
-  return { maxStack, maxLocals, bytes, handlers, frames };
+  return { maxStack, maxLocals, bytes, handlers, frames, lines, variables };
 }
 
 export function parseClass(bytes: Uint8Array): ClassFile {
@@ -305,8 +357,12 @@ function readClass(r: Reader): ClassFile {
   const interfaces = r.list(r.u2(), () => constants.className(r.u2()));
   const member = (): Member => ({ flags: r.u2(), name: constants.utf8(r.u2()), descriptor: constants.utf8(r.u2()) });
   const fields = r.list(r.u2(), () => {
-    const field = member();
-    readAttributes(r, constants, () => {});
+    const field: Field = member();
+    readAttributes(r, constants, (attribute, length) => {
+      if (attribute === "ConstantValue") field.constantIndex = r.u2();
+      else if (attribute === "Signature") field.signature = constants.utf8(r.u2());
+      else if (attribute === "RuntimeVisibleAnnotations") field.annotations = r.slice(length);
+    });
     return field;
   });
   const methods = r.list(r.u2(), () => {
@@ -316,7 +372,31 @@ function readClass(r: Reader): ClassFile {
     });
     return method;
   });
-  readAttributes(r, constants, () => {});
+  let sourceFile: string | undefined;
+  let isRecord = false;
+  let innerClasses: InnerClass[] = [];
+  let enclosingMethod: ClassFile["enclosingMethod"];
+  let signature: string | undefined;
+  readAttributes(r, constants, (attribute) => {
+    if (attribute === "SourceFile") sourceFile = constants.utf8(r.u2());
+    else if (attribute === "Signature") signature = constants.utf8(r.u2());
+    else if (attribute === "Record") isRecord = true;
+    else if (attribute === "InnerClasses") {
+      innerClasses = r.list(r.u2(), () => {
+        const [inner, outer, simpleName, innerClassFlags] = [r.u2(), r.u2(), r.u2(), r.u2()];
+        return {
+          className: constants.className(inner),
+          outer: outer === 0 ? null : constants.className(outer),
+          simpleName: simpleName === 0 ? null : constants.utf8(simpleName),
+          flags: innerClassFlags,
+        };
+      });
+    } else if (attribute === "EnclosingMethod") {
+      const className = constants.className(r.u2());
+      const index = r.u2();
+      enclosingMethod = { className, method: index === 0 ? undefined : constants.nameAndType(index) };
+    }
+  });
   if (r.at !== r.bytes.length) throw new ClassFormatError("ファイルの末尾に余分なデータがある");
   return {
     major,
@@ -328,6 +408,11 @@ function readClass(r: Reader): ClassFile {
     fields,
     methods,
     constants,
+    sourceFile,
+    isRecord,
+    innerClasses,
+    enclosingMethod,
+    signature,
   };
 }
 

@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit",
     "compare": "node tools/compare/cli.ts",
     "experiment": "node experiments/run.ts",
+    "natives": "node tools/natives.ts",
+    "size": "node tools/size.ts",
     "random": "node tools/random/run.ts",
     "test": "node --test \"test/**/*.test.ts\""
   },

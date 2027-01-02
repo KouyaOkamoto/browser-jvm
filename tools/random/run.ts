@@ -1,12 +1,13 @@
 // ランダムなプログラムを作り、本物のJava、Node、Chromeで動かす。
 // 使い方: npm run random -- [最初の種] [個数]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { buildTestSupport } from "../../test/support/build.ts";
 import { compileJava, type Support } from "../compare/compare.ts";
+import { javaBase } from "../java-base.ts";
 import { serve } from "../serve.ts";
 import { executeAll, type Outcome } from "./execute.ts";
 import { generateProgram } from "./generate.ts";
@@ -34,14 +35,14 @@ export function prepare(seed: number, count: number): Prepared {
 }
 
 /** クラス名からソースへの対応を受け取り、コンパイルする */
-export function build(sources: Record<string, string>): Prepared {
+export function build(sources: Record<string, string>, javacOptions: string[] = []): Prepared {
   const names = Object.keys(sources);
   const directory = mkdtempSync(join(tmpdir(), "bjvm-random-"));
   mkdirSync(join(directory, "classes"));
   const files = names.map((name) => join(directory, `${name}.java`));
   names.forEach((name, i) => writeFileSync(files[i]!, sources[name]!));
   const support = buildTestSupport(directory);
-  compileJava(files, join(directory, "classes"), [support.nativeClasses]);
+  compileJava(files, join(directory, "classes"), [support.nativeClasses], javacOptions);
   const classes: Record<string, Uint8Array> = {};
   for (const from of [join(directory, "classes"), support.nativeClasses]) {
     for (const file of readdirSync(from)) classes[file.replace(/\.class$/, "")] = readFileSync(join(from, file));
@@ -65,7 +66,15 @@ export function runInJava({ names, directory, support }: Prepared): Outcome[] {
 }
 
 export const runInNode = ({ names, classes }: Prepared, alwaysDispatch = false): Promise<Outcome[]> =>
-  executeAll(names, classes, alwaysDispatch);
+  executeAll(
+    names,
+    classes,
+    (name) => {
+      const file = join(javaBase(), `${name}.class`);
+      return existsSync(file) ? readFileSync(file) : undefined;
+    },
+    alwaysDispatch,
+  );
 
 export async function runInChrome({ names, classes }: Prepared): Promise<Outcome[]> {
   const { server, url } = await serve();

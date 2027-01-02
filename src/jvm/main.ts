@@ -2,28 +2,36 @@
 import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { JavaThrowable, Jvm, UnimplementedCall, type Natives } from "./jvm.ts";
+import { JavaThrowable, Jvm, UnimplementedCall, type JvmOptions } from "./jvm.ts";
 
 const EXIT_UNIMPLEMENTED = 70;
 
 const argv = process.argv.slice(2);
 let classPath: string | undefined;
 let nativesFile: string | undefined;
+let baseDirectory: string | undefined;
 let alwaysDispatch = false;
+let listsMissingNatives = false;
 while (argv[0]?.startsWith("-")) {
   if (argv[0] === "--always-dispatch") {
     alwaysDispatch = true;
     argv.shift();
     continue;
   }
+  if (argv[0] === "--missing-natives") {
+    listsMissingNatives = true;
+    argv.shift();
+    continue;
+  }
   const [option, value] = argv.splice(0, 2);
   if (option === "-cp") classPath = value;
   else if (option === "--natives") nativesFile = value;
+  else if (option === "--java-base") baseDirectory = value;
   else classPath = undefined;
 }
-const [mainClass] = argv;
+const [mainClass, ...programArguments] = argv;
 if (!classPath || !mainClass) {
-  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--natives ファイル.ts] -cp ディレクトリ メインクラス [引数...]");
+  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--missing-natives] [--natives ファイル.ts] [--java-base ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
   process.exit(2);
 }
 
@@ -44,25 +52,39 @@ function write(text: string): void {
   if (output.length > 65536) flush();
 }
 
-const natives: Natives = nativesFile ? (await import(pathToFileURL(resolve(nativesFile)).href)).default(write) : {};
+function writeBytes(descriptor: number, bytes: Uint8Array): void {
+  flush();
+  for (let at = 0; at < bytes.length; ) at += writeSync(descriptor, bytes, at);
+}
+
+const natives: JvmOptions["natives"] =
+  nativesFile && (await import(pathToFileURL(resolve(nativesFile)).href)).default(write);
 const directories = classPath.split(":");
+const find = (roots: string[], name: string) => {
+  const file = roots.map((root) => join(root, `${name}.class`)).find((path) => existsSync(path));
+  return file ? readFileSync(file) : undefined;
+};
 const jvm = new Jvm({
   natives,
   alwaysDispatch,
-  findClass(name) {
-    const file = directories.map((directory) => join(directory, `${name}.class`)).find((path) => existsSync(path));
-    return file ? readFileSync(file) : undefined;
-  },
+  write: writeBytes,
+  properties: { "java.class.path": classPath },
+  findClass: (name) => find(directories, name),
+  findBaseClass: (name) => (baseDirectory ? find([baseDirectory], name) : undefined),
 });
 
 let exitCode = 0;
 try {
-  await jvm.runMain(mainClass);
+  try {
+    await jvm.runMain(mainClass, programArguments);
+  } finally {
+    if (listsMissingNatives) console.error([...jvm.missingNatives(), ""].join("\n"));
+  }
 } catch (error) {
   if (error instanceof UnimplementedCall) {
     record({ type: "unimplemented", method: error.method });
     flush();
-    console.error(`browser-jvm: ${error.message}`);
+    console.error([`browser-jvm: ${error.message}`, ...error.trace.map((line) => `\tat ${line}`)].join("\n"));
     process.exit(EXIT_UNIMPLEMENTED);
   }
   // それ以外は自作JVMの不具合なので、終了を記録せずに落ちる
@@ -73,10 +95,8 @@ try {
   record({
     type: "uncaught",
     thread: "main",
-    throwable: [{ class: error.className, message: error.javaMessage }],
+    throwable: error.chain,
   });
-  flush();
-  console.error(`Exception in thread "main" ${error.message}`);
   exitCode = 1;
 }
 flush();

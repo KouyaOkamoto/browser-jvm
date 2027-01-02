@@ -24,6 +24,18 @@ const manyBranches = (name: string) => `public class ${name} {
   public static void main(String[] args) { TestOutput.print(count(1234)); TestOutput.print(count(9999)); }
 }`;
 
+/** フィールドを1つずつ足しながら、levels段まで継承する */
+const deepInheritance = (name: string, levels: number) => `public class ${name} {
+  static class C0 { int f0 = 1; }
+  ${repeat(levels - 1, (i) => `static class C${i + 1} extends C${i} { int f${i + 1} = f${i} + 1; }`)}
+  public static void main(String[] args) { TestOutput.print(new C${levels - 1}().f${levels - 1}); }
+}`;
+/** WasmGCの型の継承は63段まで。java.lang.Objectも1段に数える */
+export const DEEP_INHERITANCE: Record<string, string> = {
+  Inheritance62: deepInheritance("Inheritance62", 62),
+  Inheritance63: deepInheritance("Inheritance63", 63),
+};
+
 /** クラス名からソースへの対応 */
 export const WIDE_OVERFLOWS: Record<string, string> = Object.fromEntries(
   ["int", "long", "float", "double"].flatMap((type) =>

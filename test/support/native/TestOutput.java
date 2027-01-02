@@ -4,4 +4,5 @@ public class TestOutput {
     public static native void print(long value);
     public static native void print(float value);
     public static native void print(double value);
+    public static native void print(String value);
 }

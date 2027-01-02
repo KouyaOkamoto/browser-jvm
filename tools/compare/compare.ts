@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { javaBase } from "../java-base.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 const jdk = (tool: string) => join(root, ".toolchain/jdk/bin", tool);
@@ -87,6 +88,8 @@ export const browserJvmTarget: Target = {
   command: (program) => [
     process.execPath,
     join(root, "src/jvm/main.ts"),
+    "--java-base",
+    javaBase(),
     ...(program.support ? ["--natives", program.support.natives] : []),
     "-cp",
     program.support ? `${program.support.nativeClasses}:${program.classPath}` : program.classPath,
@@ -104,8 +107,8 @@ const childEnv = (extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-export function compileJava(sources: string[], outDir: string, classPath: string[] = []): void {
-  const options = ["--release", "25", "-encoding", "UTF-8", "-cp", classPath.join(":"), "-d", outDir];
+export function compileJava(sources: string[], outDir: string, classPath: string[] = [], extra: string[] = []): void {
+  const options = ["--release", "25", "-encoding", "UTF-8", "-cp", classPath.join(":"), "-d", outDir, ...extra];
   execFileSync(jdk("javac"), [...options, ...sources], {
     env: childEnv(),
     stdio: ["ignore", "inherit", "inherit"],

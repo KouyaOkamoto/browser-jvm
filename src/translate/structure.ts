@@ -9,8 +9,10 @@ export interface BlockEmitter {
   /**
    * ブロックの最後の分岐以外を出す。
    * 行き先が2つなら、0番へ進む条件をi32でスタックに残す。3つ以上なら、行き先の番号を残す
+   *
+   * jumpは、途中から例外のハンドラのブロックへ進む命令を作る。nestingは、emitの中で開いている入れ子の数
    */
-  emit(block: number): void;
+  emit(block: number, jump: (handler: number, nesting: number) => number[]): void;
   /** 命令を出すのに使うi32のローカル変数を確保する */
   newLocal(): number;
 }
@@ -19,15 +21,19 @@ const append = (out: number[], bytes: readonly number[]) => {
   for (const byte of bytes) out.push(byte);
 };
 
+/** 例外のハンドラも含めた、次に進むブロック */
+const edgesOf = (block: Block) => [...block.successors, ...block.handlers.map((handler) => handler.block)];
+
 /** 入口からの深さ優先探索の、帰りがけの逆順 */
 function reversePostorder(blocks: readonly Block[]): number[] {
   const order: number[] = [];
   const seen = new Set([0]);
   // 深いメソッドでも呼び出しのスタックを使い切らないように、自分で積む
+  const edges = blocks.map(edgesOf);
   const stack: { block: number; next: number }[] = [{ block: 0, next: 0 }];
   while (stack.length > 0) {
     const top = stack.at(-1)!;
-    const successor = blocks[top.block]!.successors[top.next++];
+    const successor = edges[top.block]![top.next++];
     if (successor === undefined) {
       order.push(top.block);
       stack.pop();
@@ -77,16 +83,19 @@ export function emitControlFlow(blocks: readonly Block[], emitter: BlockEmitter,
   order.forEach((block, i) => (position[block] = i));
   // ここから先のブロックの番号は、すべてorderでの位置
   const successors = order.map((block) => blocks[block]!.successors.map((s) => position[s]!));
+  const edges = order.map((block) => edgesOf(blocks[block]!).map((s) => position[s]!));
+  const isHandler = order.map(() => false);
+  for (const block of blocks) for (const handler of block.handlers) isHandler[position[handler.block]!] = true;
   const predecessors: number[][] = order.map(() => []);
-  successors.forEach((list, i) => list.forEach((s) => predecessors[s]!.push(i)));
+  edges.forEach((list, i) => list.forEach((s) => predecessors[s]!.push(i)));
   const idom = dominators(order, predecessors);
   const dominates = (a: number, b: number): boolean => {
     while (b > a) b = idom[b]!;
     return a === b;
   };
-  const reducible = successors.every((list, i) => list.every((s) => s > i || dominates(s, i)));
-  if (reducible && !alwaysDispatch) emitNested(order, successors, predecessors, idom, emitter);
-  else emitDispatch(order, successors, emitter);
+  const reducible = edges.every((list, i) => list.every((s) => s > i || dominates(s, i)));
+  if (reducible && !alwaysDispatch) emitNested(order, position, successors, predecessors, isHandler, idom, emitter);
+  else emitDispatch(order, position, successors, emitter);
   append(emitter.out, op.unreachable);
 }
 
@@ -96,8 +105,10 @@ export function emitControlFlow(blocks: readonly Block[], emitter: BlockEmitter,
  */
 function emitNested(
   order: readonly number[],
+  position: readonly number[],
   successors: readonly number[][],
   predecessors: readonly number[][],
+  isHandler: readonly boolean[],
   idom: readonly number[],
   { out, emit }: BlockEmitter,
 ): void {
@@ -106,7 +117,7 @@ function emitNested(
   const isLoopHeader = predecessors.map((list, i) => list.some((p) => p >= i));
   // 分岐で飛んでくるブロック。それ以外は、直前のブロックの中に直接置ける
   const needsLabel = predecessors.map(
-    (list, i) => list.filter((p) => p < i).length > 1 || list.some((p) => successors[p]!.length > 2),
+    (list, i) => isHandler[i] || list.filter((p) => p < i).length > 1 || list.some((p) => successors[p]!.length > 2),
   );
   // 内側から見たラベルの並び。末尾が一番内側
   const labels: { kind: "loop" | "after" | "if"; block: number }[] = [];
@@ -142,7 +153,7 @@ function emitNested(
       labels.push({ kind: "after", block: follower });
       later(close, () => tree(follower));
     }
-    emit(order[block]!);
+    emit(order[block]!, (handler, nesting) => op.br(labelOf(block, position[handler]!) + nesting));
     const next = successors[block]!;
     if (next.length === 1) later(() => branch(block, next[0]!));
     else if (next.length === 2) {
@@ -167,13 +178,14 @@ function emitNested(
 /** 次のブロックの番号を変数に入れ、ループの先頭のbr_tableで振り分ける */
 function emitDispatch(
   order: readonly number[],
+  position: readonly number[],
   successors: readonly number[][],
   { out, emit, newLocal }: BlockEmitter,
 ): void {
   const next = newLocal();
   const choice = newLocal();
-  const go = (to: number, loopDepth: number) =>
-    append(out, [...op.i32Const(to), ...op.localSet(next), ...op.br(loopDepth)]);
+  const jump = (to: number, loopDepth: number) => [...op.i32Const(to), ...op.localSet(next), ...op.br(loopDepth)];
+  const go = (to: number, loopDepth: number) => append(out, jump(to, loopDepth));
   append(out, op.loopStart);
   for (const _ of order) append(out, op.blockStart);
   append(out, op.localGet(next));
@@ -181,7 +193,7 @@ function emitDispatch(
   order.forEach((block, i) => {
     append(out, op.end);
     const loopDepth = order.length - 1 - i;
-    emit(block);
+    emit(block, (handler, nesting) => jump(position[handler]!, loopDepth + nesting));
     const list = successors[i]!;
     if (list.length === 1) go(list[0]!, loopDepth);
     else if (list.length === 2) {

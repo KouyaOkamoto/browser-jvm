@@ -43,6 +43,9 @@ export const t = {
   funcref: [0x70],
   ref: (type: number): Bytes => [0x64, ...sleb(type)],
   refNull: (type: number): Bytes => [0x63, ...sleb(type)],
+  /** 構造体と配列の要素だけに使える型 */
+  i8: [0x78],
+  i16: [0x77],
 };
 
 /** 命令 */
@@ -59,6 +62,13 @@ export const op = {
     0x0e, ...uleb(depths.length), ...depths.flatMap(uleb), ...uleb(otherwise),
   ],
   return: [0x0f],
+  throw: (tag: number): number[] => [0x08, ...uleb(tag)],
+  /** tagの例外を捕まえ、その中身を積んでlabelへ進む。labelは、このtry_tableの外側から数える */
+  tryTable: (tag: number, label: number, result?: Bytes): number[] => [
+    0x1f, ...(result ?? [0x40]), 1, 0x00, ...uleb(tag), ...uleb(label),
+  ],
+  /** 結果の型を持つblock */
+  blockResult: (result: Bytes): number[] => [0x02, ...result],
   loop: (body: Bytes): number[] => [0x03, 0x40, ...body, 0x0b],
   brIf: (depth: number): number[] => [0x0d, ...uleb(depth)],
   /** 結果の型を持つif */
@@ -143,6 +153,10 @@ export const op = {
   f64ConvertI32S: [0xb7],
   f64ConvertI64S: [0xb9],
   f64PromoteF32: [0xbb],
+  i32ReinterpretF32: [0xbc],
+  i64ReinterpretF64: [0xbd],
+  f32ReinterpretI32: [0xbe],
+  f64ReinterpretI64: [0xbf],
   i32Extend8S: [0xc0],
   i32Extend16S: [0xc1],
   /** NaNは0になり、範囲外は最大値か最小値になる変換 */
@@ -155,10 +169,29 @@ export const op = {
   refNull: (type: number): number[] => [0xd0, ...sleb(type)],
   structNew: (type: number): number[] => [0xfb, 0, ...uleb(type)],
   structGet: (type: number, field: number): number[] => [0xfb, 2, ...uleb(type), ...uleb(field)],
+  structNewDefault: (type: number): number[] => [0xfb, 1, ...uleb(type)],
+  structGetS: (type: number, field: number): number[] => [0xfb, 3, ...uleb(type), ...uleb(field)],
+  structGetU: (type: number, field: number): number[] => [0xfb, 4, ...uleb(type), ...uleb(field)],
+  arrayNewDefault: (type: number): number[] => [0xfb, 7, ...uleb(type)],
+  arrayGet: (type: number): number[] => [0xfb, 11, ...uleb(type)],
+  arrayGetS: (type: number): number[] => [0xfb, 12, ...uleb(type)],
+  arrayGetU: (type: number): number[] => [0xfb, 13, ...uleb(type)],
+  arraySet: (type: number): number[] => [0xfb, 14, ...uleb(type)],
+  arrayLen: [0xfb, 15],
+  arrayCopy: (to: number, from: number): number[] => [0xfb, 17, ...uleb(to), ...uleb(from)],
+  refEq: [0xd3],
+  i32GeU: [0x4f],
   structSet: (type: number, field: number): number[] => [0xfb, 5, ...uleb(type), ...uleb(field)],
   refTest: (type: number): number[] => [0xfb, 20, ...sleb(type)],
   refCast: (type: number): number[] => [0xfb, 22, ...sleb(type)],
 } as const;
+
+const field = (type: Bytes): Bytes => [...type, 1];
+/** typeGroupに渡す型。中身はどれも変更できる */
+export const structType = (fields: readonly Bytes[], parent?: number): Bytes => [
+  0x50, ...vec(parent === undefined ? [] : [uleb(parent)]), 0x5f, ...vec(fields.map(field)),
+];
+export const arrayType = (element: Bytes): Bytes => [0x50, 0, 0x5e, ...field(element)];
 
 export interface StructType {
   /** 変更できるフィールドの型 */
@@ -177,6 +210,12 @@ export class ModuleBuilder {
   #globals: number[][] = [];
   #exports: number[][] = [];
   #bodies: number[][] = [];
+  #tags: number[][] = [];
+  #importedTags = 0;
+  /** 関数ごとの、大きさと変数の宣言が占めるバイト数 */
+  #headers: number[] = [];
+  /** スタックトレースに出る、モジュールの名前 */
+  name = "";
 
   /** 次に定義する型の番号。再帰グループの中で自分や仲間を指すのに使う */
   get nextType(): number {
@@ -188,22 +227,17 @@ export class ModuleBuilder {
     return this.#typeCount++;
   }
 
+  /** 書き出し済みの型の並びを、1つの再帰グループとして定義する。先頭の型の番号を返す */
+  typeGroup(types: readonly Bytes[]): number {
+    const first = this.#typeCount;
+    this.#types.push([0x4e, ...vec(types)]);
+    this.#typeCount += types.length;
+    return first;
+  }
+
   /** 構造体の再帰グループを定義し、先頭の型の番号を返す。どの型も継承できる */
   structGroup(structs: readonly StructType[]): number {
-    const first = this.#typeCount;
-    this.#types.push([
-      0x4e,
-      ...vec(
-        structs.map(({ fields, parent }) => [
-          0x50,
-          ...vec(parent === undefined ? [] : [uleb(parent)]),
-          0x5f,
-          ...vec(fields.map((field) => [...field, 1])),
-        ]),
-      ),
-    ]);
-    this.#typeCount += structs.length;
-    return first;
+    return this.typeGroup(structs.map(({ fields, parent }) => structType(fields, parent)));
   }
 
   importFunc(module: string, field: string, type: number): number {
@@ -219,10 +253,28 @@ export class ModuleBuilder {
     return this.#importedGlobals++;
   }
 
+  /** 例外の種類をインポートする。typeは、中身を引数とする関数の型 */
+  importTag(module: string, field: string, type: number): number {
+    if (this.#tags.length > 0) throw new Error("例外の種類のインポートは、定義より前に置く");
+    this.#imports.push([...name(module), ...name(field), 0x04, 0x00, ...uleb(type)]);
+    return this.#importedTags++;
+  }
+
+  tag(type: number): number {
+    return this.#importedTags + this.#tags.push([0x00, ...uleb(type)]) - 1;
+  }
+
+  exportTag(field: string, index: number): void {
+    this.#exports.push([...name(field), 0x04, ...uleb(index)]);
+  }
+
   define(type: number, locals: readonly Bytes[], body: Bytes): number {
     this.#functions.push(uleb(type));
-    const code = vec(locals.map((local) => [1, ...local])).concat(body, 0x0b);
-    this.#bodies.push(uleb(code.length).concat(code));
+    const declared = vec(locals.map((local) => [1, ...local]));
+    const code = declared.concat(body, 0x0b);
+    const size = uleb(code.length);
+    this.#headers.push(size.length + declared.length);
+    this.#bodies.push(size.concat(code));
     return this.#importedFunctions + this.#functions.length - 1;
   }
 
@@ -236,21 +288,40 @@ export class ModuleBuilder {
   }
 
   build(): Uint8Array<ArrayBuffer> {
+    return this.buildWithOffsets().bytes;
+  }
+
+  /** codeStartsは、定義した関数ごとの、最初の命令の位置 */
+  buildWithOffsets(): { bytes: Uint8Array<ArrayBuffer>; codeStarts: number[] } {
     const sections: [number, number[][]][] = [
       [1, this.#types],
       [2, this.#imports],
       [3, this.#functions],
+      [13, this.#tags],
       [6, this.#globals],
       [7, this.#exports],
       [10, this.#bodies],
     ];
+    const codeStarts: number[] = [];
     const out = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
     for (const [id, items] of sections) {
       if (items.length === 0) continue;
       const content = vec(items);
       out.push(id, ...uleb(content.length));
+      if (id === 10) {
+        let at = out.length + uleb(items.length).length;
+        items.forEach((item, i) => {
+          codeStarts.push(at + this.#headers[i]!);
+          at += item.length;
+        });
+      }
       for (const byte of content) out.push(byte);
     }
-    return Uint8Array.from(out);
+    if (this.name) {
+      const moduleName = name(this.name);
+      const content = [...name("name"), 0, ...uleb(moduleName.length), ...moduleName];
+      out.push(0, ...uleb(content.length), ...content);
+    }
+    return { bytes: Uint8Array.from(out), codeStarts };
   }
 }
