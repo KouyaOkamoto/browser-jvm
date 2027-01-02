@@ -3,13 +3,16 @@ import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { JavaThrowable, Jvm, UnimplementedCall, type JvmOptions } from "./jvm.ts";
+import { hostFile } from "./node-files.ts";
+import { openImage } from "./node-image.ts";
+import { JAVA_HOME } from "./system-natives.ts";
 
 const EXIT_UNIMPLEMENTED = 70;
 
 const argv = process.argv.slice(2);
 let classPath: string | undefined;
 let nativesFile: string | undefined;
-let baseDirectory: string | undefined;
+let jdkDirectory: string | undefined;
 let alwaysDispatch = false;
 let listsMissingNatives = false;
 while (argv[0]?.startsWith("-")) {
@@ -26,12 +29,12 @@ while (argv[0]?.startsWith("-")) {
   const [option, value] = argv.splice(0, 2);
   if (option === "-cp") classPath = value;
   else if (option === "--natives") nativesFile = value;
-  else if (option === "--java-base") baseDirectory = value;
+  else if (option === "--jdk") jdkDirectory = value;
   else classPath = undefined;
 }
 const [mainClass, ...programArguments] = argv;
 if (!classPath || !mainClass) {
-  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--missing-natives] [--natives ファイル.ts] [--java-base ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
+  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--missing-natives] [--natives ファイル.ts] [--jdk ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
   process.exit(2);
 }
 
@@ -59,18 +62,22 @@ function writeBytes(descriptor: number, bytes: Uint8Array): void {
 
 const natives: JvmOptions["natives"] =
   nativesFile && (await import(pathToFileURL(resolve(nativesFile)).href)).default(write);
-const directories = classPath.split(":");
-const find = (roots: string[], name: string) => {
-  const file = roots.map((root) => join(root, `${name}.class`)).find((path) => existsSync(path));
-  return file ? readFileSync(file) : undefined;
-};
 const jvm = new Jvm({
   natives,
   alwaysDispatch,
   write: writeBytes,
-  properties: { "java.class.path": classPath },
-  findClass: (name) => find(directories, name),
-  findBaseClass: (name) => (baseDirectory ? find([baseDirectory], name) : undefined),
+  properties: { "java.class.path": classPath, "user.dir": process.cwd() },
+  environment: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+  // 手元のファイルが全部見えるが、書いたものはメモリにだけ残る
+  files: {
+    "/": hostFile("/")!,
+    ...(jdkDirectory && { [`${JAVA_HOME}/conf`]: hostFile(join(jdkDirectory, "conf"))!, [`${JAVA_HOME}/lib`]: hostFile(join(jdkDirectory, "lib"))! }),
+  },
+  jdkImage: jdkDirectory ? openImage(join(jdkDirectory, "lib/modules")) : undefined,
+  findModuleClass: (module, name) => {
+    const file = jdkDirectory && join(jdkDirectory, "classes", module, `${name}.class`);
+    return file && existsSync(file) ? readFileSync(file) : undefined;
+  },
 });
 
 let exitCode = 0;

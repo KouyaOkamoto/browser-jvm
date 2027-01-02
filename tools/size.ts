@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { parseClass, type ClassFile } from "../src/classfile/parser.ts";
 import { Jvm } from "../src/jvm/jvm.ts";
+import { hostFile } from "../src/jvm/node-files.ts";
+import { openImage } from "../src/jvm/node-image.ts";
 import { translateClass } from "../src/translate/class.ts";
 import { UnimplementedError } from "../src/translate/method.ts";
 import { compileJava } from "./compare/compare.ts";
-import { javaBase } from "./java-base.ts";
+import { javaBase, jdkClasses, jdkHome } from "./java-base.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const base = javaBase();
@@ -32,13 +34,14 @@ function measure(files: Uint8Array[]): Size {
 export async function loadedBaseClasses(classPath: string, mainClass: string): Promise<string[]> {
   const loaded = new Set<string>();
   const jvm = new Jvm({
-    findClass: (name) => (existsSync(join(classPath, `${name}.class`)) ? readFileSync(join(classPath, `${name}.class`)) : undefined),
-    findBaseClass: (name) => {
-      const file = join(base, `${name}.class`);
+    files: { "/app": hostFile(classPath)! },
+    findModuleClass: (module, name) => {
+      const file = join(jdkClasses(), module, `${name}.class`);
       if (!existsSync(file)) return undefined;
-      loaded.add(name);
+      if (module === "java.base") loaded.add(name);
       return readFileSync(file);
     },
+    jdkImage: openImage(join(jdkHome(), "lib/modules")),
     write: () => {},
   });
   await jvm.runMain(mainClass);

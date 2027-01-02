@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { buildTestSupport } from "../../test/support/build.ts";
-import { compileJava, type Support } from "../compare/compare.ts";
-import { javaBase } from "../java-base.ts";
+import { hostFile } from "../../src/jvm/node-files.ts";
+import { openImage } from "../../src/jvm/node-image.ts";
+import { childEnv, compileJava, type Support } from "../compare/compare.ts";
+import { jdkClasses, jdkFiles, jdkHome } from "../java-base.ts";
 import { serve } from "../serve.ts";
 import { executeAll, type Outcome } from "./execute.ts";
 import { generateProgram } from "./generate.ts";
@@ -57,7 +59,7 @@ export function runInJava({ names, directory, support }: Prepared): Outcome[] {
   execFileSync(
     join(root, ".toolchain/jdk/bin/java"),
     ["-cp", `${support.javaClasses}:${join(directory, "classes")}`, "RunAll", list, result],
-    { stdio: ["ignore", "inherit", "pipe"] },
+    { env: childEnv(), stdio: ["ignore", "inherit", "pipe"] },
   );
   return Array.from(readFileSync(result, "utf8").matchAll(/((?:(?!end ).*\n)*)end (.*)\n/g), ([, stdout, end]) => ({
     stdout: stdout!,
@@ -69,10 +71,12 @@ export const runInNode = ({ names, classes }: Prepared, alwaysDispatch = false):
   executeAll(
     names,
     classes,
-    (name) => {
-      const file = join(javaBase(), `${name}.class`);
+    (module, name) => {
+      const file = join(jdkClasses(), module, `${name}.class`);
       return existsSync(file) ? readFileSync(file) : undefined;
     },
+    openImage(join(jdkHome(), "lib/modules")),
+    Object.fromEntries(jdkFiles().map((path) => [path, hostFile(join(jdkHome(), path))!])),
     alwaysDispatch,
   );
 

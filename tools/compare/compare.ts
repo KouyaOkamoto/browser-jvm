@@ -4,12 +4,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { javaBase } from "../java-base.ts";
+import { jdkHome } from "../java-base.ts";
 
 const root = new URL("../../", import.meta.url).pathname;
 const jdk = (tool: string) => join(root, ".toolchain/jdk/bin", tool);
 
 export interface Program {
+  /** 作業ディレクトリ。省くと、比較する側と同じ */
+  cwd?: string;
   classPath: string;
   mainClass: string;
   args: string[];
@@ -88,8 +90,8 @@ export const browserJvmTarget: Target = {
   command: (program) => [
     process.execPath,
     join(root, "src/jvm/main.ts"),
-    "--java-base",
-    javaBase(),
+    "--jdk",
+    jdkHome(),
     ...(program.support ? ["--natives", program.support.natives] : []),
     "-cp",
     program.support ? `${program.support.nativeClasses}:${program.classPath}` : program.classPath,
@@ -99,7 +101,7 @@ export const browserJvmTarget: Target = {
 };
 
 // 利用者の環境のJAVA_TOOL_OPTIONSなどが結果に混ざらないように、必要な変数だけを渡す
-const childEnv = (extra: Record<string, string> = {}) => ({
+export const childEnv = (extra: Record<string, string> = {}) => ({
   PATH: process.env.PATH ?? "",
   HOME: process.env.HOME ?? "",
   LANG: "C.UTF-8",
@@ -145,6 +147,7 @@ export async function runTarget(target: Target, program: Program, timeoutMs = 30
     const recordPath = join(work, "record.jsonl");
     const [file, ...args] = target.command(program, recordPath);
     const child = spawn(file!, args, {
+      cwd: program.cwd,
       env: childEnv({ BROWSER_JVM_RECORD: recordPath }),
       stdio: ["ignore", "pipe", "pipe"],
     });

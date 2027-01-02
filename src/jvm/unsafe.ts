@@ -7,14 +7,13 @@
 import { ACC_ABSTRACT, ACC_INTERFACE, ACC_STATIC, type Field } from "../classfile/parser.ts";
 import { elementOf, type Element } from "../translate/types.ts";
 import type { JavaObject } from "./heap.ts";
+import { IMAGE_ADDRESS, type Memory } from "./memory.ts";
 import { external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
 import { reflectedField } from "./reflection.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 const ARRAY_BASE = 16;
 const SCALES: Record<Element, number> = { B: 1, S: 2, C: 2, I: 4, J: 8, F: 4, D: 8, L: 4 };
-/** nullを有効なアドレスと間違えないように、0は使わない */
-const FIRST_ADDRESS = 64;
 
 const UNSAFE = "jdk/internal/misc/Unsafe";
 /** メソッドの名前の一部と、型の記述子 */
@@ -52,54 +51,19 @@ function encode(view: DataView, at: number, descriptor: string, value: any): voi
   throw new Error(`バイト列にできない型${descriptor}`);
 }
 
-/** Javaのオブジェクトの外のメモリ */
-class Memory {
-  #view = new DataView(new ArrayBuffer(65536));
-  #end = FIRST_ADDRESS;
-  readonly #sizes = new Map<number, number>();
-  /** 返された領域。同じ大きさの確保で使い回す */
-  readonly #free = new Map<number, number[]>();
-
-  allocate(bytes: number): number {
-    const size = Math.max(16, (bytes + 15) & ~15);
-    let address = this.#free.get(size)?.pop();
-    if (address === undefined) {
-      address = this.#end;
-      this.#end += size;
-      if (this.#end > this.#view.byteLength) {
-        const grown = new Uint8Array(Math.max(2 * this.#view.byteLength, this.#end));
-        grown.set(new Uint8Array(this.#view.buffer));
-        this.#view = new DataView(grown.buffer);
-      }
-    }
-    this.#sizes.set(address, size);
-    return address;
-  }
-
-  free(address: number): void {
-    const size = this.sizeOf(address);
-    this.#sizes.delete(address);
-    const list = this.#free.get(size);
-    if (list) list.push(address);
-    else this.#free.set(size, [address]);
-  }
-
-  sizeOf(address: number): number {
-    const size = this.#sizes.get(address);
-    if (size === undefined) throw new Error(`確保していないメモリ${address}`);
-    return size;
-  }
-
-  get view(): DataView {
-    return this.#view;
-  }
-}
-
-export function unsafeNatives(vm: NativeAccess): Natives {
-  const memory = new Memory();
+export function unsafeNatives(vm: NativeAccess, memory: Memory): Natives {
   const fields: FieldAccessor[] = [];
   const offsets = new Map<string, number>();
   let threadIds: number | undefined;
+
+  const decodeAt = (address: number, descriptor: string) => {
+    const { view, offset } = memory.at(address, sizeOf(descriptor));
+    return decode(view, offset, descriptor);
+  };
+  const encodeAt = (address: number, descriptor: string, value: unknown) => {
+    if (address >= IMAGE_ADDRESS) throw new Error("JDKのイメージには書き込めない");
+    encode(memory.at(address, sizeOf(descriptor)).view, address, descriptor, value);
+  };
 
   function fieldAt(offset: number): { field: FieldAccessor; within: number } {
     const field = fields[Math.floor((offset - ARRAY_BASE) / 8)];
@@ -113,7 +77,7 @@ export function unsafeNatives(vm: NativeAccess): Natives {
 
   /** 要素やフィールドの大きさと合わない読み書きは、1バイトずつ行う */
   function readByte(object: Reference, offset: number): number {
-    if (object === null) return memory.view.getUint8(offset);
+    if (object === null) return (decodeAt(offset, "B") as number) & 0xff;
     const element = elementOfArray(object);
     if (element === "L") throw new Error("参照の配列はバイト列として読めない");
     if (element) {
@@ -129,7 +93,7 @@ export function unsafeNatives(vm: NativeAccess): Natives {
     return scratch.getUint8(within);
   }
   function writeByte(object: Reference, offset: number, value: number): void {
-    if (object === null) return memory.view.setUint8(offset, value);
+    if (object === null) return encodeAt(offset, "B", value);
     const element = elementOfArray(object);
     if (element === "L") throw new Error("参照の配列にバイト列は書けない");
     if (element) {
@@ -163,7 +127,7 @@ export function unsafeNatives(vm: NativeAccess): Natives {
 
   function read(object: Reference, at: bigint, descriptor: string): unknown {
     const offset = Number(at);
-    if (object === null) return decode(memory.view, offset, descriptor);
+    if (object === null) return decodeAt(offset, descriptor);
     const place = exact(object, offset, descriptor);
     if (place) return place.get();
     const bytes = Array.from({ length: sizeOf(descriptor) }, (_, i) => readByte(object, offset + i));
@@ -172,7 +136,7 @@ export function unsafeNatives(vm: NativeAccess): Natives {
   }
   function write(object: Reference, at: bigint, descriptor: string, value: unknown): void {
     const offset = Number(at);
-    if (object === null) return encode(memory.view, offset, descriptor, value);
+    if (object === null) return encodeAt(offset, descriptor, value);
     const place = exact(object, offset, descriptor);
     if (place) return place.set(value);
     encode(scratch, 0, descriptor, value);
@@ -276,7 +240,7 @@ export function unsafeNatives(vm: NativeAccess): Natives {
     "java/lang/Thread.getNextThreadIdOffset()J": () => {
       if (threadIds === undefined) {
         threadIds = memory.allocate(8);
-        memory.view.setBigInt64(threadIds, 4n, true);
+        encodeAt(threadIds, "J", 4n);
       }
       return BigInt(threadIds);
     },
