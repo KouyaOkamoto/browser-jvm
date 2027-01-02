@@ -1,6 +1,7 @@
 // classファイルの集まりを受け取り、プログラムを1つずつ新しいJVMで動かす。
 // NodeとChromeのWorkerの両方で使う。
 import { createBaseClassCache, JavaThrowable, Jvm } from "../../src/jvm/jvm.ts";
+import type { JdkImage } from "../../src/jvm/memory.ts";
 import createNatives from "../../test/support/test-output.ts";
 
 export interface Outcome {
@@ -14,15 +15,16 @@ type FindClass = (name: string) => Uint8Array | undefined;
 export async function executeAll(
   names: string[],
   classes: Record<string, Uint8Array>,
-  readBaseClass: FindClass,
+  readModuleClass: (module: string, name: string) => Uint8Array | undefined,
+  jdkImage: JdkImage,
   alwaysDispatch = false,
 ): Promise<Outcome[]> {
   const baseClassCache = createBaseClassCache();
   const missing = new Set<string>();
-  const findBaseClass: FindClass = (name) => {
-    // java.baseのクラスは、必ずパッケージの中にある
+  const findModuleClass = (module: string, name: string) => {
+    // JDKのクラスは、必ずパッケージの中にある
     if (!name.includes("/") || missing.has(name)) return undefined;
-    const bytes = readBaseClass(name);
+    const bytes = readModuleClass(module, name);
     if (!bytes) missing.add(name);
     return bytes;
   };
@@ -37,7 +39,8 @@ export async function executeAll(
         if (descriptor === 1) stdout += decoder.decode(bytes, { stream: true });
       };
       const findClass: FindClass = (className) => classes[className];
-      await new Jvm({ findClass, findBaseClass, baseClassCache, natives, alwaysDispatch, write }).runMain(name);
+      const hasClassPathEntry = (path: string) => path.endsWith(".class") && path.slice(0, -".class".length) in classes;
+      await new Jvm({ findClass, hasClassPathEntry, findModuleClass, jdkImage, baseClassCache, natives, alwaysDispatch, write }).runMain(name);
     } catch (error) {
       // 自作JVM自身の失敗は、Javaの例外とは違う文字列になるので、必ず不一致になる
       end = error instanceof JavaThrowable ? error.message : `自作JVMの失敗: ${error}`;
