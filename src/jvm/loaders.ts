@@ -3,42 +3,13 @@
 import type { JavaObject } from "./heap.ts";
 import type { NativeAccess, Natives } from "./natives.ts";
 import { bytesOf } from "./method-handles.ts";
-import { workingDirectory } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 export function loaderNatives(vm: NativeAccess): Natives {
   const nothing = () => {};
   const internal = (name: string) => name.replaceAll(".", "/");
   const MODULE = "Ljava/lang/Module;";
-  /** ファイルシステムを作るまでは、シンボリックリンクがないものとして、文字だけで正規化する */
-  const canonical = (path: string) => {
-    const parts: string[] = [];
-    for (const part of (path.startsWith("/") ? path : `${workingDirectory(vm)}/${path}`).split("/")) {
-      if (part === "..") parts.pop();
-      else if (part !== "" && part !== ".") parts.push(part);
-    }
-    return `/${parts.join("/")}`;
-  };
   return {
-    "java/io/UnixFileSystem.initIDs()V": nothing,
-    "java/io/UnixFileSystem.canonicalize0(Ljava/lang/String;)Ljava/lang/String;": (_: unknown, path: JavaObject) =>
-      vm.newString(canonical(vm.text(path)!)),
-    "java/io/UnixFileSystem.getBooleanAttributes0(Ljava/io/File;)I": (_: unknown, file: JavaObject) => {
-      const path = canonical(vm.text(vm.getField(file, "java/io/File", "path", "Ljava/lang/String;") as JavaObject)!);
-      // クラスを探すディレクトリのことだけは、ファイルシステムがなくても分かる
-      const classPath = (vm.properties["java.class.path"] ?? "").split(":").map(canonical);
-      // クラスパスの中にファイルがないことも分かる
-      const isMissing = classPath.some((directory) => {
-        const prefix = directory === "/" ? "/" : `${directory}/`;
-        if (!path.startsWith(prefix)) return false;
-        const name = path.slice(prefix.length);
-        return vm.hasClassPathEntry(name) === false || (name.endsWith(".class") && !vm.hasClass(name.slice(0, -".class".length)));
-      });
-      if (isMissing) return 0;
-      if (!classPath.includes(path)) return vm.unimplemented("java/io/UnixFileSystem", "getBooleanAttributes0", `ファイル${path}`);
-      const [EXISTS, DIRECTORY] = [1, 4]; // java.io.FileSystemのBA_で始まる定数
-      return EXISTS | DIRECTORY;
-    },
     "java/lang/ClassLoader.registerNatives()V": nothing,
     "java/lang/ClassLoader.findBootstrapClass(Ljava/lang/String;)Ljava/lang/Class;": (name: JavaObject) => {
       const className = internal(vm.text(name)!);
@@ -48,6 +19,11 @@ export function loaderNatives(vm: NativeAccess): Natives {
     "java/lang/ClassLoader.findLoadedClass0(Ljava/lang/String;)Ljava/lang/Class;": (loader: JavaObject, name: JavaObject) => {
       const className = internal(vm.text(name)!);
       return vm.hasClass(className) && vm.loaderOf(className) === loader ? vm.mirrorOf(className) : null;
+    },
+    // 呼び出し元のうち、JDKのものでない、一番内側のクラスローダー
+    "jdk/internal/misc/VM.latestUserDefinedLoader0()Ljava/lang/ClassLoader;": () => {
+      const loaders = vm.callers().map((name) => vm.loaderOf(name));
+      return loaders.find((loader) => loader !== null && vm.classNameOf(loader) !== "jdk/internal/loader/ClassLoaders$PlatformClassLoader") ?? null;
     },
     "java/lang/ClassLoader.defineClass1(Ljava/lang/ClassLoader;Ljava/lang/String;[BIILjava/security/ProtectionDomain;Ljava/lang/String;)Ljava/lang/Class;":
       function* (

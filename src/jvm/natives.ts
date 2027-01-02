@@ -12,7 +12,8 @@ import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 import { arrayNatives } from "./arrays.ts";
 import { libraryNatives } from "./libraries.ts";
-import { imageFileNatives } from "./image-files.ts";
+import { fileNatives } from "./file-natives.ts";
+import type { FileSystem } from "./files.ts";
 import { Memory, type JdkImage } from "./memory.ts";
 import { unsafeNatives } from "./unsafe.ts";
 
@@ -115,12 +116,11 @@ export interface NativeAccess {
   readonly moduleVersions: Map<JavaObject, Reference>;
   /** クラスを定義したクラスローダー。ブートストラップならnull */
   loaderOf(className: string): Reference;
-  /** クラスパスにファイルかディレクトリがあるか。分からなければundefined */
-  hasClassPathEntry(path: string): boolean | undefined;
+  files: FileSystem;
   properties: Readonly<Record<string, string>>;
+  environment: Readonly<Record<string, string>>;
   /** JDKのクラスと資源をまとめたファイル */
   jdkImage: JdkImage | undefined;
-  write(descriptor: number, bytes: Uint8Array): void;
   /** まだ対応していない使い方を、メソッド名つきのエラーにする */
   unimplemented(className: string, method: string, reason: string): never;
   /** 例外オブジェクトに、今のスタックトレースを覚えさせる */
@@ -185,7 +185,7 @@ export function baseNatives(vm: NativeAccess): Natives {
 
   return {
     ...unsafeNatives(vm, memory),
-    ...imageFileNatives(vm, memory),
+    ...fileNatives(vm, memory),
     ...libraryNatives(vm),
     ...arrayNatives(vm),
     ...systemNatives(vm),
@@ -240,6 +240,7 @@ export function baseNatives(vm: NativeAccess): Natives {
 export const PARTIAL_NATIVES: Record<string, string> = {
   "java/lang/ClassLoader.defineClass1(Ljava/lang/ClassLoader;Ljava/lang/String;[BIILjava/security/ProtectionDomain;Ljava/lang/String;)Ljava/lang/Class;":
     "利用者のクラスローダーには定義できない",
+  "sun/nio/ch/UnixFileDispatcherImpl.map0(Ljava/io/FileDescriptor;IJJZ)J": "読むだけのものと写しだけ。後からファイルに書いても、変わらない",
   "java/lang/Object.notify()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Object.notifyAll()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドと、java.lang.ref.Cleanerのスレッドだけ。動かさずに止めておく",

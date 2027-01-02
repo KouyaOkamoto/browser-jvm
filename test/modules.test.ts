@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserJvmTarget, compare, compileJava, javaTarget, runTarget } from "../tools/compare/compare.ts";
+import { browserJvmTarget, compare, compileJava, javaTarget } from "../tools/compare/compare.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 
 const fixtures = new URL("fixtures/modules", import.meta.url).pathname;
@@ -32,18 +32,18 @@ test("クラスパスが . のときも、作業ディレクトリとクラス�
   assert.deepEqual(differences, [], subject.stderr);
 });
 
-test("クラスパスの外のファイルは、黙って「ない」と答えずに未実装で落ちる", async (t) => {
+test("クラスパスの外のファイルは、クラスパスの書き方によらず、あるかどうかを正しく答える", async (t) => {
   for (const classPath of [".", "..", "/", work]) {
     // ".." と "/" では、メインクラスを見つけられるように、本当の場所も足す
     const program = { classPath: classPath === work ? work : `${classPath}:${work}`, mainClass: "OutsideFile", args: [], cwd: work };
-    const run = await runTarget(browserJvmTarget, program);
-    assert.equal(run.problem, "未実装: java.io.UnixFileSystem.getBooleanAttributes0", classPath);
-    assert.equal(run.stdout.toString("utf8"), "");
+    const { differences, reference } = await compare(program, javaTarget, browserJvmTarget);
+    assert.equal(reference.stdout.toString("utf8"), "true\n");
+    assert.deepEqual(differences, [], classPath);
   }
+  // Chromeでは、JVMが自分のファイルシステムしか持たない。そこに /etc/passwd はない
   const prepared = build({ OutsideFile: readFileSync(join(fixtures, "OutsideFile.java"), "utf8") });
   t.after(prepared.dispose);
-  const [inChrome] = await runInChrome(prepared);
-  assert.match(inChrome!.end, /未実装: java\.io\.UnixFileSystem\.getBooleanAttributes0/);
+  assert.deepEqual(await runInChrome(prepared), [{ stdout: "false\n", end: "return" }]);
 });
 
 test("String.formatとprintfが、Chromeでも本物と一致する", async (t) => {

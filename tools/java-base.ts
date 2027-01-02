@@ -1,7 +1,7 @@
 // 固定した版のJDKから、classファイルを取り出す。
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
 
 const toolchain = new URL("../.toolchain/", import.meta.url).pathname;
 
@@ -29,5 +29,13 @@ export function jdkHome(): string {
   jdkClasses();
   return join(toolchain, "jdk");
 }
+
+/** Javaのコードが、実行中にファイルとして読むもの。キーはjdkHomeからの相対パス。lib/modulesは別に渡す */
+export const jdkFiles = (): string[] =>
+  ["conf", "lib"].flatMap((directory) =>
+    readdirSync(join(jdkHome(), directory), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && !/\.so$|^(?:modules|src\.zip|classlist|jexec|jspawnhelper)$/.test(entry.name))
+      .map((entry) => relative(jdkHome(), join(entry.parentPath, entry.name))),
+  );
 
 export const javaBase = (): string => join(jdkClasses(), "java.base");

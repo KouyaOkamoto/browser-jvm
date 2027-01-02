@@ -27,3 +27,20 @@ test("Chromeの中のjavacで作ったclassを、そのまま実行できる", a
   assert.match(expected[0]!.stdout, /円1\.5、大きな円、箱12/);
   assert.deepEqual(await runInChrome(prepared), expected);
 });
+
+test("javacがファイルのソースをコンパイルし、クラスパスに書いたclassを、そのまま実行できる", async (t) => {
+  const name = "CompileFiles";
+  const path = new URL(`fixtures/javac/${name}.java`, import.meta.url).pathname;
+  const work = mkdtempSync(join(tmpdir(), "bjvm-javac-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  compileJava([path], work);
+  // 作ったclassは、クラスパスの最後のディレクトリに入る
+  const program = { classPath: `${work}:${mkdtempSync(join(work, "output-"))}`, mainClass: name, args: [] };
+  const { differences, reference, subject } = await compare(program, javaTarget, browserJvmTarget, 120_000);
+  assert.match(reference.stdout.toString("utf8"), /こんにちは、世界 made/);
+  assert.deepEqual(differences, [], subject.stderr);
+
+  const prepared = build({ [name]: readFileSync(path, "utf8") });
+  t.after(prepared.dispose);
+  assert.deepEqual(await runInChrome(prepared), runInJava(prepared));
+});

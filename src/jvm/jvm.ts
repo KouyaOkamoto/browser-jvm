@@ -33,21 +33,21 @@ import { RAISE, UnimplementedError } from "../translate/method.ts";
 import { describeNull } from "../translate/null-message.ts";
 import { elementOf } from "../translate/types.ts";
 import { createHeap, type ClassInfo, type JavaFunction, type JavaObject } from "./heap.ts";
+import { FileSystem, type FileSource } from "./files.ts";
 import { Invoker } from "./invoke.ts";
 import type { JdkImage } from "./memory.ts";
 import { Linkage } from "./method-handles.ts";
 import { baseNatives, external, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
+import { JAVA_HOME, workingDirectory } from "./system-natives.ts";
 import { call, isTask, Running, Thrown, type Reference, type Task } from "./tasks.ts";
 import { captureFrames, describeFrame, isHidden, isHiddenMethod, lineOf, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
 
 export type { NativeAccess, Natives };
 
 export interface JvmOptions {
-  /** 内部形式のクラス名 (java/lang/Object) から、classファイルの中身を返す */
-  findClass(name: string): Uint8Array | undefined;
-  /** クラスパスに、この相対パスのファイルかディレクトリがあるか。渡さなければ、classファイルのほかは分からない */
-  hasClassPathEntry?(path: string): boolean;
-  /** JDKのモジュールのクラスを返す。モジュールのパッケージの名前は重ならないので、findClassより先に探す */
+  /** 最初から置くファイル。キーは絶対パス。アプリのクラスは、システムプロパティのjava.class.pathに従って、ここから探す */
+  files?: Record<string, FileSource>;
+  /** JDKのモジュールのクラスを返す。モジュールのパッケージの名前は重ならないので、クラスパスより先に探す */
   findModuleClass?(module: string, name: string): Uint8Array | undefined;
   /** JDKのクラスと資源をまとめたファイル。Javaのコードが、モジュールの中身を探すときに読む */
   jdkImage?: JdkImage;
@@ -57,6 +57,8 @@ export interface JvmOptions {
   write?(descriptor: number, bytes: Uint8Array): void;
   /** システムプロパティ。javaコマンドの-Dに当たる */
   properties?: Record<string, string>;
+  /** 環境変数。System.getenvの中身 */
+  environment?: Record<string, string>;
   /** 制御フローを常に振り分け方式で変換する。変換の確認用 */
   alwaysDispatch?: boolean;
   baseClassCache?: BaseClassCache;
@@ -175,6 +177,7 @@ const componentOf = (array: string) =>
 
 export class Jvm {
   readonly #options: JvmOptions;
+  readonly #fileSystem: FileSystem;
   /** isJdkは、JDKのモジュールから読んだか、JDKのクラスローダーに定義されたか */
   readonly #files = new Map<string, { file: ClassFile; isJdk: boolean }>();
   readonly #classes = new Map<string, LoadedClass>();
@@ -215,6 +218,17 @@ export class Jvm {
   constructor(options: JvmOptions) {
     this.#options = options;
     this.#baseClasses = options.baseClassCache ?? createBaseClassCache();
+    const properties = options.properties ?? {};
+    this.#fileSystem = new FileSystem({
+      workingDirectory: workingDirectory(properties),
+      write: (descriptor, bytes) => {
+        if (!options.write) throw new UnimplementedCall("java/io/FileOutputStream", "writeBytes", "出力先がない");
+        options.write(descriptor, bytes);
+      },
+    });
+    if (options.jdkImage) this.#fileSystem.mount(`${JAVA_HOME}/lib/modules`, options.jdkImage);
+    this.#fileSystem.mount("/tmp", { list: () => [] });
+    for (const [path, source] of Object.entries(options.files ?? {})) this.#fileSystem.mount(path, source);
     const access = this.#nativeAccess();
     this.#linkage = new Linkage(access);
     this.#natives = { ...baseNatives(access), ...options.natives?.(access) };
@@ -687,13 +701,10 @@ export class Jvm {
       callers: () => captureFrames(this.#classesByModule).filter((frame) => !isHiddenMethod(frame)).map(({ owner }) => owner.name),
       currentThread: () => this.#mainThread!,
       isBooted: () => this.#isBooted,
-      hasClassPathEntry: (path) => this.#options.hasClassPathEntry?.(path),
+      files: this.#fileSystem,
+      environment: this.#options.environment ?? {},
       properties: this.#options.properties ?? {},
       jdkImage: this.#options.jdkImage,
-      write: (descriptor, bytes) => {
-        if (!this.#options.write) throw new UnimplementedCall("java/io/FileOutputStream", "writeBytes", "出力先がない");
-        this.#options.write(descriptor, bytes);
-      },
       defineModule: (name, module, loader, packages) => {
         for (const each of packages) this.#packages.set(`${each}/`, { name, module, loader });
         if (name === "java.base") this.#placeMirrors();
@@ -734,6 +745,16 @@ export class Jvm {
     return this.#files.get(name)?.isJdk ?? false;
   }
 
+  #readFromClassPath(name: string): Uint8Array | undefined {
+    for (const entry of (this.#options.properties?.["java.class.path"] ?? "").split(":")) {
+      const directory = this.#fileSystem.lookup(entry || ".");
+      if (directory?.kind === "file") throw new UnimplementedCall(CLASS, "forName0", `クラスパスのjar: ${entry}`);
+      const file = directory && this.#fileSystem.lookup(`${entry || "."}/${name}.class`);
+      if (file?.kind === "file") return this.#fileSystem.contentOf(file);
+    }
+    return undefined;
+  }
+
   /** classファイルを読むだけで、変換はしない */
   #parse(name: string): ClassFile | undefined {
     const known = this.#files.get(name);
@@ -747,7 +768,7 @@ export class Jvm {
     // java.baseのモジュールができるまでは、どのパッケージがjava.baseのものか分からない
     const module = home?.name ?? (this.#packages.size === 0 ? "java.base" : undefined);
     const found = module && this.#options.findModuleClass?.(module, name);
-    const bytes = found || (home ? undefined : this.#options.findClass(name));
+    const bytes = found || (home ? undefined : this.#readFromClassPath(name));
     if (!bytes) return undefined;
     const file = parseClass(bytes);
     if (file.name !== name) throw new Error(`${name}のファイルに別のクラス${file.name}が入っている`);

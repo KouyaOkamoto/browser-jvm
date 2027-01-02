@@ -101,7 +101,7 @@ export const browserJvmTarget: Target = {
 };
 
 // 利用者の環境のJAVA_TOOL_OPTIONSなどが結果に混ざらないように、必要な変数だけを渡す
-const childEnv = (extra: Record<string, string> = {}) => ({
+export const childEnv = (extra: Record<string, string> = {}) => ({
   PATH: process.env.PATH ?? "",
   HOME: process.env.HOME ?? "",
   LANG: "C.UTF-8",

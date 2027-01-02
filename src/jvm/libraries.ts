@@ -3,7 +3,7 @@
 import type { JavaObject } from "./heap.ts";
 import { IMAGE_ADDRESS } from "./memory.ts";
 import type { NativeAccess, Natives } from "./natives.ts";
-import { JAVA_HOME, workingDirectory } from "./system-natives.ts";
+import { JAVA_HOME } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
 
 /** 読み込んだことにするライブラリ。中の未実装のnativeメソッドは、呼ばれたときに名前つきで落ちる */
@@ -13,12 +13,6 @@ const DIRECT_BUFFER = "java/nio/DirectByteBuffer";
 const JNI_VERSION = 0x0018_0000; // JNI_VERSION_24
 
 export function libraryNatives(vm: NativeAccess): Natives {
-  const bytes = (text: string): JavaObject => {
-    const encoded = new TextEncoder().encode(text);
-    const array = vm.newArray("[B", encoded.length);
-    for (const [i, byte] of encoded.entries()) vm.setElement(array, i, byte);
-    return array;
-  };
   return {
     "java/lang/System.mapLibraryName(Ljava/lang/String;)Ljava/lang/String;": (name: JavaObject) => vm.newString(`lib${vm.text(name)}.so`),
     "jdk/internal/loader/NativeLibraries.findBuiltinLib(Ljava/lang/String;)Ljava/lang/String;": function* (file: JavaObject): Task<Reference> {
@@ -33,11 +27,6 @@ export function libraryNatives(vm: NativeAccess): Natives {
       vm.setField(library, LIBRARY, "jniVersion", "I", JNI_VERSION);
       return 1;
     },
-    // 起動したときのディレクトリ。ファイルを読み書きする処理は、まだない
-    "sun/nio/fs/UnixNativeDispatcher.getcwd()[B": () => bytes(workingDirectory(vm)),
-    // OSによって使えたり使えなかったりする機能は、どれもないと答える
-    "sun/nio/fs/UnixNativeDispatcher.init()I": () => 0,
-    "sun/nio/fs/LinuxNativeDispatcher.init()V": () => {},
     "jdk/internal/jimage/NativeImageBuffer.getNativeMap(Ljava/lang/String;)Ljava/nio/ByteBuffer;": function* (path: JavaObject): Task<Reference> {
       if (!vm.jdkImage || vm.text(path) !== `${JAVA_HOME}/lib/modules`) return null;
       yield* vm.initialize(DIRECT_BUFFER);

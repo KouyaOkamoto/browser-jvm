@@ -238,6 +238,9 @@ export function reflectionNatives(vm: NativeAccess): Natives {
     },
     ...constantPoolNatives(vm),
     "java/lang/Class.getRawAnnotations()[B": (type: JavaObject) => optionalBytes(vm.classFile(nameOf(type))?.annotations),
+    "java/io/ObjectStreamClass.initNative()V": () => {},
+    "java/io/ObjectStreamClass.hasStaticInitializer(Ljava/lang/Class;)Z": (type: JavaObject) =>
+      Number(vm.classFile(nameOf(type))?.methods.some(({ name }) => name === "<clinit>") ?? false),
     "java/lang/Class.getRawTypeAnnotations()[B": (type: JavaObject) => optionalBytes(vm.classFile(nameOf(type))?.typeAnnotations),
     "java/lang/reflect/Field.getTypeAnnotationBytes0()[B": (field: JavaObject) => optionalBytes(reflectedField(vm, field).field.typeAnnotations),
     "java/lang/reflect/Executable.getTypeAnnotationBytes0()[B": (executable: JavaObject) => optionalBytes(reflectedMethod(executable).typeAnnotations),
