@@ -25,6 +25,12 @@ export function loaderNatives(vm: NativeAccess): Natives {
       const path = canonical(vm.text(vm.getField(file, "java/io/File", "path", "Ljava/lang/String;") as JavaObject)!);
       // クラスを探すディレクトリのことだけは、ファイルシステムがなくても分かる
       const classPath = (vm.properties["java.class.path"] ?? "").split(":").map((each) => canonical(`/${each}`));
+      // クラスのファイルがないことも、クラスを探せば分かる
+      const isMissingClass = classPath.some((directory) => {
+        const prefix = directory === "/" ? "/" : `${directory}/`;
+        return path.startsWith(prefix) && path.endsWith(".class") && !vm.hasClass(path.slice(prefix.length, -".class".length));
+      });
+      if (isMissingClass) return 0;
       if (!classPath.includes(path)) return vm.unimplemented("java/io/UnixFileSystem", "getBooleanAttributes0", `ファイル${path}`);
       const [EXISTS, DIRECTORY] = [1, 4]; // java.io.FileSystemのBA_で始まる定数
       return EXISTS | DIRECTORY;

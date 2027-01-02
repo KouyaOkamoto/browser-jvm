@@ -586,6 +586,9 @@ export class Jvm {
       intern: (text, string) => this.#intern(text, string),
       identityHash: (object) => this.#identityHash(object),
       cloneObject: (object) => this.#cloneObject(object),
+      invoke: function* (this: Jvm, object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference> {
+        return yield this.#virtualCall(object, name, descriptor, ...args);
+      }.bind(this),
       initialize: (className) => this.#initialize(this.#link(className, "<clinit>")),
       isInitialized: (className) => this.#link(className, "<clinit>").state === "initialized",
       classFile: (className) => this.#classes.get(className)?.file,

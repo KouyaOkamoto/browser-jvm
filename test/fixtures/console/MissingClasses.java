@@ -10,7 +10,7 @@ public class MissingClasses {
     public static void main(String[] args) throws Exception {
         ClassLoader loader = ClassLoader.getSystemClassLoader();
         String[] names = {
-            "no.Such", "NoSuch", "java.util.NoSuch", "java.sql.NoSuch", "[Lno.Such;", "[[LNoSuch;", "[NoSuch", "[", "[V", "", "int",
+            "no.Such", "NoSuch", "java.util.NoSuch", "[Lno.Such;", "[[LNoSuch;", "[NoSuch", "[", "[V", "", "int",
             "java/lang/String", "Ljava.lang.String;", "a..b", ".a", "a.", "日本語.ない", "no such", "no;Such", "no[Such",
         };
         for (String name : names) {

@@ -64,6 +64,8 @@ export interface NativeAccess {
   identityHash(object: JavaObject): number;
   cloneObject(object: JavaObject): JavaObject;
   initialize(className: string): Task<void>;
+  /** オブジェクトのメソッドを呼ぶ。上書きされていれば、上書きしたほうが動く */
+  invoke(object: JavaObject, name: string, descriptor: string, ...args: JavaObject[]): Task<Reference>;
   isInitialized(className: string): boolean;
   /** 配列とintなどの型ならundefined */
   classFile(className: string): ClassFile | undefined;
@@ -201,8 +203,10 @@ export function baseNatives(vm: NativeAccess): Natives {
   };
 }
 
-/** 実装はあるが、使い方によっては「未実装」で落ちるもの */
+/** 実装はあるが、使い方によっては「未実装」で落ちたり、本物と違ったりするもの */
 export const PARTIAL_NATIVES: Record<string, string> = {
+  "java/lang/Object.notify()V": "ロックを持たずに呼んでも、例外にならない",
+  "java/lang/Object.notifyAll()V": "ロックを持たずに呼んでも、例外にならない",
   "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドだけ。動かさずに止めておく",
   "java/lang/invoke/MethodHandleNatives.resolve(Ljava/lang/invoke/MemberName;Ljava/lang/Class;IZ)Ljava/lang/invoke/MemberName;": "フィールドだけ",
 };
