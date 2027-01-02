@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserJvmTarget, compare, compileJava, javaTarget } from "../tools/compare/compare.ts";
+import { browserJvmTarget, compare, compileJava, javaTarget, runTarget } from "../tools/compare/compare.ts";
 import { javaBase } from "../tools/java-base.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 
@@ -64,6 +64,13 @@ test("クラスローダーが、初期化せずにクラスを見つける", as
 test("捕捉されなかった例外の表示が、原因と抑制された例外を含めて本物と一致する", async () => void (await assertMatches("UncaughtChain")));
 
 test("利用者が登録した、捕捉されなかった例外のハンドラを呼ぶ", async () => void (await assertMatches("UncaughtHandler")));
+
+test("スレッドが要るシャットダウンフックは、黙って飛ばさずに未実装で落ちる", async () => {
+  const run = await runTarget(browserJvmTarget, { classPath: work, mainClass: "ShutdownHook", args: [] });
+  assert.equal(run.stdout.toString("utf8"), "mainの終わり\n");
+  assert.equal(run.exitCode, 70);
+  assert.equal(run.problem, "未実装: java.lang.Thread.start0");
+});
 
 test("printlnの出力が、Chromeでも本物と一致する", async (t) => {
   const names = ["HelloWorld"];

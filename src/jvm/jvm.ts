@@ -240,6 +240,13 @@ export class Jvm {
     this.#isBooted = true;
   }
 
+  /** 登録されたシャットダウンフックを動かす。利用者のフックはスレッドなので、あれば「未実装」で落ちる */
+  *#shutdown(): Task<void> {
+    const loaded = this.#link("java/lang/Shutdown", "shutdown");
+    yield* this.#initialize(loaded);
+    yield call(loaded.exports["shutdown()V"] as JavaFunction, "V");
+  }
+
   /** Classのオブジェクトに、モジュールとクラスローダーを入れる。まだ起動の途中なら、できたときに入れ直す */
   #placeMirror(mirror: JavaObject, name: string): void {
     // 配列は要素の型と同じ所に入る。intなどの型はjava.baseに入る
@@ -285,6 +292,7 @@ export class Jvm {
   *#reportUncaught(task: Task<void>): Task<void> {
     try {
       yield* task;
+      yield* this.#shutdown();
     } catch (error) {
       if (!(error instanceof Thrown)) throw error;
       if (!this.#isBooted) {
@@ -306,6 +314,7 @@ export class Jvm {
         // ハンドラが投げた例外は、本物でも捨てられる
         if (!(second instanceof Thrown)) throw second;
       }
+      yield* this.#shutdown();
       throw new JavaThrowable(chain);
     }
   }
