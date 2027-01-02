@@ -1,14 +1,26 @@
 // java.baseのnativeメソッドの実装。まだないものは、呼ばれたときに「未実装」で落ちる。
 
+import type { ClassFile, Field } from "../classfile/parser.ts";
+import { INTRINSICS } from "../translate/class.ts";
 import { elementOf } from "../translate/types.ts";
 import type { JavaObject } from "./heap.ts";
+import { reflectionNatives } from "./reflection.ts";
+import { systemNatives } from "./system-natives.ts";
 import type { Reference, Task } from "./tasks.ts";
+import { unsafeNatives } from "./unsafe.ts";
 
 /**
  * nativeメソッドの実装。キーは "クラス名.メソッド名(引数の型)戻り値の型"。
  * インスタンスメソッドは、最初の引数にthisを受け取る。Javaのメソッドを呼ぶなら、タスクを返す
  */
 export type Natives = Record<string, (...args: any[]) => unknown>;
+
+/** 1つのフィールドの読み書き。staticフィールドなら、objectは使わない */
+export interface FieldAccessor {
+  descriptor: string;
+  get(object: Reference): unknown;
+  set(object: Reference, value: unknown): void;
+}
 
 /** nativeメソッドから使うJVMの機能 */
 export interface NativeAccess {
@@ -29,14 +41,44 @@ export interface NativeAccess {
   copyArray(from: JavaObject, fromIndex: number, to: JavaObject, toIndex: number, count: number): void;
   arrayItem(array: JavaObject, index: number): Reference;
   setField(object: JavaObject, className: string, name: string, descriptor: string, value: unknown): void;
+  setStatic(className: string, name: string, descriptor: string, value: unknown): void;
+  getField(object: JavaObject, className: string, name: string, descriptor: string): unknown;
+  /** 親のクラスとインターフェースも探す */
+  findField(className: string, name: string, descriptor: string): { owner: ClassFile; field: Field } | undefined;
+  /** 宣言したクラスと、そのクラスのフィールドから、読み書きの方法を求める */
+  accessField(className: string, field: Field): FieldAccessor;
+  element(array: JavaObject, index: number): unknown;
+  setElement(array: JavaObject, index: number, value: unknown): void;
+  /** 同じ中身の文字列として、最初に登録されたものを返す。まだなければstringを登録する */
+  intern(text: string, string?: JavaObject): JavaObject;
+  /** 同じオブジェクトにはいつも同じ値を返す */
+  identityHash(object: JavaObject): number;
+  cloneObject(object: JavaObject): JavaObject;
+  initialize(className: string): Task<void>;
+  isInitialized(className: string): boolean;
+  /** 配列とintなどの型ならundefined */
+  classFile(className: string): ClassFile | undefined;
+  /** クラスがあれば、読み込む */
+  hasClass(className: string): boolean;
+  /** コンストラクタを呼ばずに、フィールドが初期値のオブジェクトを作る */
+  allocate(className: string): JavaObject;
+  /** 動いているメソッドのクラス。0番目が一番内側 */
+  callers(): string[];
+  currentThread(): JavaObject;
+  /** java.baseの起動が終わったか */
+  isBooted(): boolean;
+  properties: Readonly<Record<string, string>>;
+  write(descriptor: number, bytes: Uint8Array): void;
+  /** まだ対応していない使い方を、メソッド名つきのエラーにする */
+  unimplemented(className: string, method: string, reason: string): never;
   /** 例外オブジェクトに、今のスタックトレースを覚えさせる */
   fillInStackTrace(throwable: JavaObject): void;
   describeNull(throwable: JavaObject): string | undefined;
 }
 
-const external = (name: string) => name.replaceAll("/", ".");
+export const external = (name: string) => name.replaceAll("/", ".");
 /** 配列の名前から、要素の型の記述子を求める */
-const componentOf = (array: string) => array.slice(1);
+export const componentOf = (array: string) => array.slice(1);
 /** 記述子から、数値とbooleanの型の名前への対応 */
 export const PRIMITIVES: Record<string, string> = {
   B: "byte", C: "char", D: "double", F: "float", I: "int", J: "long", S: "short", Z: "boolean",
@@ -86,17 +128,19 @@ export function baseNatives(vm: NativeAccess): Natives {
   }
 
   return {
+    ...unsafeNatives(vm),
+    ...systemNatives(vm),
+    ...reflectionNatives(vm),
     "java/lang/Object.getClass()Ljava/lang/Class;": (object: JavaObject) => vm.mirrorOf(vm.classNameOf(object)),
-    "java/lang/Class.registerNatives()V": () => {},
-    "java/lang/System.registerNatives()V": () => {},
-    // javaコマンドは、-eaを付けなければassertを調べない
-    "java/lang/Class.desiredAssertionStatus0(Ljava/lang/Class;)Z": () => 0,
-    "java/lang/Class.initClassName()Ljava/lang/String;": function* (mirror: JavaObject): Task<JavaObject> {
-      const name = yield* vm.newString(external(vm.mirroredName(mirror)));
-      vm.setField(mirror, "java/lang/Class", "name", "Ljava/lang/String;", name);
-      return name;
+    "java/lang/Object.hashCode()I": (object: JavaObject) => vm.identityHash(object),
+    "java/lang/Object.clone()Ljava/lang/Object;": (object: JavaObject) => {
+      const name = vm.classNameOf(object);
+      if (!vm.isSubclass(name, "java/lang/Cloneable")) return vm.throwNew("java/lang/CloneNotSupportedException", external(name));
+      return vm.cloneObject(object);
     },
-    "java/lang/Class.getPrimitiveClass(Ljava/lang/String;)Ljava/lang/Class;": (name: JavaObject) => vm.primitiveMirror(vm.text(name)!),
+    "java/lang/String.intern()Ljava/lang/String;": (string: JavaObject) => vm.intern(vm.text(string)!, string),
+    "java/lang/ClassLoader.registerNatives()V": () => {},
+    "java/lang/System.registerNatives()V": () => {},
     "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V": arrayCopy,
     "java/lang/reflect/Array.newArray(Ljava/lang/Class;I)Ljava/lang/Object;": (component: Reference, length: number) => {
       if (component === null) return vm.throwNew("java/lang/NullPointerException", null);
@@ -115,3 +159,13 @@ export function baseNatives(vm: NativeAccess): Natives {
     },
   };
 }
+
+/** 実装はあるが、使い方によっては「未実装」で落ちるもの */
+export const PARTIAL_NATIVES: Record<string, string> = {
+  "java/lang/Thread.start0()V": "起動中にjava.baseが作るスレッドだけ。動かさずに止めておく",
+  "java/lang/invoke/MethodHandleNatives.resolve(Ljava/lang/invoke/MemberName;Ljava/lang/Class;IZ)Ljava/lang/invoke/MemberName;": "フィールドだけ",
+};
+
+/** 実装済みのnativeメソッドのキー */
+export const implementedNatives = (): Set<string> =>
+  new Set([...Object.keys(baseNatives({} as NativeAccess)), ...Object.keys(INTRINSICS)]);

@@ -12,6 +12,7 @@ import {
   ELEMENTS,
   FUNCTIONS,
   HEADER_CLASS,
+  HEADER_HASH,
   newArray,
   nullableClass,
   nullableObject,
@@ -34,6 +35,9 @@ export interface Heap {
   newClass(id: number, methods: number): ClassInfo;
   setMethod(info: ClassInfo, slot: number, method: JavaFunction): void;
   classId(object: JavaObject): number;
+  /** ヘッダのハッシュ値。まだ決めていなければ0 */
+  hash(object: JavaObject): number;
+  setHash(object: JavaObject, hash: number): void;
   arrayLength(array: JavaObject): number;
   setReference(array: JavaObject, index: number, value: JavaObject | null): void;
   newArray(element: Element, info: ClassInfo, length: number): JavaObject;
@@ -80,6 +84,8 @@ export function createHeap(stackLeft: WebAssembly.Global): Heap {
   define("classId", [nullableObject], [t.i32], [
     ...op.localGet(0), ...op.structGet(OBJECT, HEADER_CLASS), ...op.structGet(CLASS, CLASS_FIELDS.id),
   ]);
+  define("hash", [nullableObject], [t.i32], [...op.localGet(0), ...op.structGet(OBJECT, HEADER_HASH)]);
+  define("setHash", [nullableObject, t.i32], [], [...op.localGet(0), ...op.localGet(1), ...op.structSet(OBJECT, HEADER_HASH)]);
   const length = [...op.localGet(0), ...op.refCast(ARRAY), ...op.structGet(ARRAY, ARRAY_LENGTH)];
   define("arrayLength", [nullableObject], [t.i32], length);
   const references = arrayTypes("L");

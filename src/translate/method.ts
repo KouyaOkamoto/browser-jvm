@@ -50,6 +50,8 @@ export interface Linker {
   readonly stackLeft: number;
   /** JavaScriptの関数を呼ぶ命令 */
   call(name: ImportName): number[];
+  /** まだ対応していない機能に来たことを、メソッド名つきのエラーにする命令 */
+  unimplemented(method: Method, reason: string): number[];
   classOf(name: string): number[];
   newObject(name: string): number[];
   newMultiArray(name: string): number[];
@@ -424,6 +426,7 @@ class MethodTranslator {
     else if (opcode === 0xb2 || opcode === 0xb4) this.#emitGetField(this.#owner.constants.member(operand), opcode === 0xb2);
     else if (opcode === 0xb3 || opcode === 0xb5) this.#emitPutField(this.#owner.constants.member(operand), opcode === 0xb3);
     else if (opcode >= 0xb6 && opcode <= 0xb9) this.#invoke(opcode, this.#owner.constants.member(operand));
+    else if (opcode === 0xba) this.#emitInvokeDynamic(operand);
     else if (opcode === 0xbb) {
       this.#emit(this.#linker.newObject(this.#owner.constants.className(operand)));
       this.#push("a");
@@ -711,6 +714,19 @@ class MethodTranslator {
     } else if (opcode === 0xb9) this.#emit(this.#linker.invokeInterface(target, receives()));
     else this.#emit(this.#linker.invokeVirtual(target, receives()));
     if (result !== "V") this.#push(kindOf(result));
+  }
+
+  /** まだ実装していないので、この命令まで進んだときに落とす。メソッドのほかの部分は動く */
+  #emitInvokeDynamic(operand: number): void {
+    const entry = this.#owner.constants.get(operand);
+    if (entry.tag !== "invokeDynamic") throw new VerifyError(`invokedynamicの定数の種類が正しくない: ${entry.tag}`);
+    const { params, result } = parseDescriptor(this.#owner.constants.nameAndType(entry.nameAndTypeIndex).descriptor);
+    this.#takeKinds(params.map(kindOf));
+    this.#emit(this.#linker.unimplemented(this.#method, "invokedynamic"));
+    if (result === "V") return;
+    const kind = kindOf(result);
+    this.#emit({ i: op.i32Const(0), l: op.i64Const(0n), f: op.f32Const(0), d: op.f64Const(0n), a: op.refNull(OBJECT) }[kind]);
+    this.#push(kind);
   }
 
   #emitNewArray(name: string): void {

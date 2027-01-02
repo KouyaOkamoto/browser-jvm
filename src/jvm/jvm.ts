@@ -4,6 +4,7 @@ import {
   ACC_ABSTRACT,
   ACC_FINAL,
   ACC_INTERFACE,
+  ACC_NATIVE,
   ACC_PRIVATE,
   ACC_PROTECTED,
   ACC_PUBLIC,
@@ -11,12 +12,14 @@ import {
   ACC_SUPER,
   parseClass,
   type ClassFile,
+  type Field,
   type MemberRef,
   type Method,
 } from "../classfile/parser.ts";
 import {
   ALLOCATE,
   exportName,
+  INTRINSICS,
   STATICS,
   STRING_CONSTANTS,
   translateClass,
@@ -24,14 +27,14 @@ import {
   type TranslatedClass,
   type TranslatedFunction,
 } from "../translate/class.ts";
-import { translateAccess } from "../translate/layout.ts";
+import { findField, translateAccess, translateClone } from "../translate/layout.ts";
 import { RAISE, UnimplementedError } from "../translate/method.ts";
 import { describeNull } from "../translate/null-message.ts";
 import { elementOf } from "../translate/types.ts";
 import { createHeap, type ClassInfo, type JavaFunction, type JavaObject } from "./heap.ts";
-import { baseNatives, PRIMITIVES, type NativeAccess, type Natives } from "./natives.ts";
+import { baseNatives, PRIMITIVES, type FieldAccessor, type NativeAccess, type Natives } from "./natives.ts";
 import { call, Running, Thrown, type Reference, type Task } from "./tasks.ts";
-import { captureFrames, describeFrame, MAX_FRAMES, newModuleName, type Frame } from "./trace.ts";
+import { captureFrames, describeFrame, MAX_FRAMES, newModuleName, withFullStack, type Frame } from "./trace.ts";
 
 export type { NativeAccess, Natives };
 
@@ -42,6 +45,10 @@ export interface JvmOptions {
   findBaseClass?(name: string): Uint8Array | undefined;
   /** java.baseのほかのnativeメソッド */
   natives?: (vm: NativeAccess) => Natives;
+  /** ファイル記述子への書き込み。1が標準出力、2が標準エラー出力 */
+  write?(descriptor: number, bytes: Uint8Array): void;
+  /** システムプロパティ。javaコマンドの-Dに当たる */
+  properties?: Record<string, string>;
   /** 制御フローを常に振り分け方式で変換する。変換の確認用 */
   alwaysDispatch?: boolean;
   baseClassCache?: BaseClassCache;
@@ -87,6 +94,8 @@ export class JavaThrowable extends Error {
 /** まだ実装していない機能が呼ばれた */
 export class UnimplementedCall extends Error {
   readonly method: string;
+  /** そのとき動いていたJavaのメソッド。printStackTraceと同じ形の行 */
+  trace: string[] = [];
 
   constructor(className: string, methodName: string, reason: string) {
     const method = `${className.replaceAll("/", ".")}.${methodName}`;
@@ -136,6 +145,7 @@ const jspi = WebAssembly as unknown as { promising(f: JavaFunction): (...args: u
 const STRING = "java/lang/String";
 const CLASS = "java/lang/Class";
 const THROWABLE = "java/lang/Throwable";
+const THREAD = "java/lang/Thread";
 
 const isStatic = (method: Method) => (method.flags & ACC_STATIC) !== 0;
 const isInterface = (loaded: LoadedClass) => (loaded.file!.flags & ACC_INTERFACE) !== 0;
@@ -163,7 +173,12 @@ export class Jvm {
   readonly #mirrored = new WeakMap<JavaObject, LoadedClass>();
   /** Throwable.backtraceに入れたオブジェクトから、スタックトレースへの対応 */
   readonly #traces = new WeakMap<JavaObject, Frame<LoadedClass>[]>();
-  readonly #accessors = new Map<string, { get: JavaFunction; set: JavaFunction }>();
+  readonly #accessors = new Map<string, FieldAccessor>();
+  readonly #cloners = new Map<string, JavaFunction>();
+  #mainThread: JavaObject | undefined;
+  #isBooted = false;
+  /** 次のハッシュ値を作る種 */
+  #hashSeed = 0x2545f491;
   /** 作っている途中の多次元配列の長さ */
   #dimensions: number[] = [];
 
@@ -188,6 +203,7 @@ export class Jvm {
       await this.#runTask(
         this.#reportUncaught(
           function* (this: Jvm): Task<void> {
+            yield* this.#boot();
             yield* this.#initialize(loaded);
             yield call(main, false, ...(descriptor === "()V" ? [] : [this.#newArray("[Ljava/lang/String;", 0)]));
           }.call(this),
@@ -198,10 +214,49 @@ export class Jvm {
     throw new Error(`mainメソッドがない: ${mainClass}`);
   }
 
+  /** java.baseを使えるようにする。最初のスレッドを作り、System.initPhase1を呼ぶ */
+  *#boot(): Task<void> {
+    for (const name of [STRING, "java/lang/System", CLASS, "java/lang/ThreadGroup", THREAD]) {
+      yield* this.#initialize(this.#link(name, "<clinit>"));
+    }
+    const system = yield* this.#newObject("java/lang/ThreadGroup", "()V");
+    const mainName = yield* this.#newString("main");
+    const group = yield* this.#newObject("java/lang/ThreadGroup", "(Ljava/lang/ThreadGroup;Ljava/lang/String;)V", system, mainName);
+    // コンストラクタの中でもThread.currentThreadが使われるので、先に登録する
+    const threads = this.#link(THREAD, "<init>").exports;
+    this.#mainThread = (threads[ALLOCATE] as JavaFunction)() as JavaObject;
+    yield call(threads["<init>(Ljava/lang/ThreadGroup;Ljava/lang/String;)V"] as JavaFunction, false, this.#mainThread, group, mainName);
+    const RUNNABLE = 5; // JVM TIの定義 (ALIVE + RUNNABLE)
+    const holder = this.#field(THREAD, "holder", "Ljava/lang/Thread$FieldHolder;").get(this.#mainThread) as JavaObject;
+    this.#field("java/lang/Thread$FieldHolder", "threadStatus", "I").set(holder, RUNNABLE);
+    yield* this.#initialize(this.#link("java/lang/ref/Finalizer", "<clinit>"));
+    yield call(this.#link("java/lang/System", "initPhase1").exports["initPhase1()V"] as JavaFunction, false);
+    this.#isBooted = true;
+  }
+
+  /** これまでに読み込んだクラスが宣言する、まだ実装していないnativeメソッド */
+  missingNatives(): string[] {
+    return this.#classesById
+      .flatMap(({ name, file }) =>
+        (file?.methods ?? []).filter(({ flags }) => flags & ACC_NATIVE).map((method) => `${name}.${exportName(method)}`),
+      )
+      .filter((key) => !this.#natives[key] && !INTRINSICS[key])
+      .sort();
+  }
+
   /** Javaのスレッドは、中断できるようにJSPIのスタックで動かす */
   async #runTask(task: Task<unknown>): Promise<void> {
     this.#stackLeft.value = STACK_SIZE;
-    await jspi.promising(this.#heap.run)(new Running(task));
+    try {
+      await jspi.promising(this.#heap.run)(new Running(task));
+    } catch (error) {
+      if (error instanceof UnimplementedCall) error.trace = this.#describeFrames(captureFrames(this.#classesByModule, error));
+      throw error;
+    }
+  }
+
+  #describeFrames(frames: Frame<LoadedClass>[]): string[] {
+    return frames.map((frame) => describeFrame(frame, this.#isBase(frame.owner.name) ? "java.base/" : ""));
   }
 
   *#reportUncaught(task: Task<void>): Task<void> {
@@ -209,7 +264,7 @@ export class Jvm {
       yield* task;
     } catch (error) {
       if (!(error instanceof Thrown)) throw error;
-      const trace = this.#framesOf(error.object).map((frame) => describeFrame(frame, this.#isBase(frame.owner.name) ? "java.base/" : ""));
+      const trace = this.#describeFrames(this.#framesOf(error.object));
       let chain: ThrowableDescription[];
       try {
         chain = yield* this.#describe(error.object, new Set());
@@ -267,6 +322,7 @@ export class Jvm {
       for (const parent of this.#parentsToInitialize(loaded)) yield* this.#initialize(parent);
       const initializer = loaded.exports["<clinit>()V"] as JavaFunction | undefined;
       if (initializer) yield call(initializer, false);
+      if (loaded.name === "jdk/internal/misc/UnsafeConstants") this.#defineUnsafeConstants(loaded.name);
       loaded.state = "initialized";
     } catch (error) {
       if (!(error instanceof Thrown)) throw error;
@@ -275,6 +331,12 @@ export class Jvm {
       if (this.#isSubclass(this.#classOf(error.object).name, "java/lang/Error")) throw error;
       throw new Thrown(yield* this.#newObject("java/lang/ExceptionInInitializerError", "(Ljava/lang/Throwable;)V", error.object));
     }
+  }
+
+  /** このクラスの定数は、JVMが値を入れると決められている */
+  #defineUnsafeConstants(name: string): void {
+    for (const [field, value] of Object.entries({ ADDRESS_SIZE0: 8, PAGE_SIZE: 4096 })) this.#field(name, field, "I").set(null, value);
+    this.#field(name, "UNALIGNED_ACCESS", "Z").set(null, 1);
   }
 
   /** 後でNoClassDefFoundErrorの原因にする例外。もとの例外のクラス、メッセージ、スタックトレースを写す */
@@ -314,16 +376,51 @@ export class Jvm {
     throw new Thrown(error);
   }
 
-  /** JavaScriptから使う、1つのインスタンスフィールドの読み書き */
-  #field(className: string, name: string, descriptor: string): { get: JavaFunction; set: JavaFunction } {
-    const key = `${className}.${name}`;
+  /** JavaScriptから使う、1つのフィールドの読み書き */
+  #field(className: string, name: string, descriptor: string): FieldAccessor {
+    const key = `${className}.${name} ${descriptor}`;
     let accessor = this.#accessors.get(key);
     if (!accessor) {
-      const bytes = translateAccess((each) => this.#find(each), { className, name, descriptor, isInterface: false });
-      const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes));
-      this.#accessors.set(key, (accessor = exports as unknown as { get: JavaFunction; set: JavaFunction }));
+      const found = findField((each) => this.#find(each), { className, name, descriptor, isInterface: false });
+      if (!found) throw new Error(`フィールド${key}がない`);
+      this.#accessors.set(key, (accessor = this.#accessorOf(found.owner, found.field)));
     }
     return accessor;
+  }
+
+  #accessorOf(owner: ClassFile, field: Field): FieldAccessor {
+    const module = new WebAssembly.Module(translateAccess((each) => this.#find(each), owner, field));
+    const { get, set } = new WebAssembly.Instance(module).exports as Record<"get" | "set", JavaFunction>;
+    const { descriptor } = field;
+    if (!(field.flags & ACC_STATIC)) return { descriptor, get, set };
+    const statics = () => (this.#link(owner.name, "<clinit>").exports[STATICS] as JavaFunction)();
+    return { descriptor, get: () => get(statics()), set: (_, value) => void set(statics(), value) };
+  }
+
+  #cloneObject(object: JavaObject): JavaObject {
+    const { name, file } = this.#classOf(object);
+    if (!file) return this.#heap.cloneArray(elementOf(name.slice(1)), object);
+    let clone = this.#cloners.get(name);
+    if (!clone) {
+      const module = new WebAssembly.Module(translateClone((each) => this.#find(each), file));
+      this.#cloners.set(name, (clone = new WebAssembly.Instance(module).exports.clone as JavaFunction));
+    }
+    return clone(object) as JavaObject;
+  }
+
+  /** ハッシュ値は、初めて聞かれたときに決めてヘッダに書く */
+  #identityHash(object: JavaObject): number {
+    let hash = this.#heap.hash(object);
+    while (hash === 0) {
+      let seed = this.#hashSeed;
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      this.#hashSeed = seed;
+      hash = seed & 0x7fffffff;
+      this.#heap.setHash(object, hash);
+    }
+    return hash;
   }
 
   /** Latin-1で書ければ1文字1バイト、書けなければUTF-16のリトルエンディアンで持つ (java.lang.Stringと同じ) */
@@ -359,10 +456,10 @@ export class Jvm {
   }
 
   /** 同じ中身の文字列の定数は、どのクラスでも同じオブジェクトになる */
-  #intern(text: string): JavaObject {
-    let string = this.#strings.get(text);
-    if (!string) this.#strings.set(text, (string = this.#makeString(text)));
-    return string;
+  #intern(text: string, string?: JavaObject): JavaObject {
+    let known = this.#strings.get(text);
+    if (!known) this.#strings.set(text, (known = string ?? this.#makeString(text)));
+    return known;
   }
 
   #mirrorOf(loaded: LoadedClass): JavaObject {
@@ -382,7 +479,10 @@ export class Jvm {
 
   /** Class.getModifiersが返す値。配列は、要素の型の公開範囲を受け継ぐ */
   #modifiersOf(loaded: LoadedClass): number {
-    if (loaded.file) return (loaded.file.innerFlags ?? loaded.file.flags) & ~ACC_SUPER;
+    if (loaded.file) {
+      const inner = loaded.file.innerClasses.find(({ className }) => className === loaded.name);
+      return (inner?.flags ?? loaded.file.flags) & ~ACC_SUPER;
+    }
     const isArray = loaded.name.startsWith("[");
     const access = isArray ? this.#modifiersOf(this.#componentOf(loaded)) & (ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED) : ACC_PUBLIC;
     return access | ACC_FINAL | ACC_ABSTRACT;
@@ -433,6 +533,36 @@ export class Jvm {
       copyArray: (from, ...rest) => this.#heap.copyElements(elementOf(this.#classOf(from).name.slice(1)), from, ...rest),
       arrayItem: (array, index) => this.#heap.getElement("L", array, index) as Reference,
       setField: (object, className, name, descriptor, value) => void this.#field(className, name, descriptor).set(object, value),
+      setStatic: (className, name, descriptor, value) => this.#field(className, name, descriptor).set(null, value),
+      getField: (object, className, name, descriptor) => this.#field(className, name, descriptor).get(object),
+      findField: (className, name, descriptor) => findField((each) => this.#find(each), { className, name, descriptor, isInterface: false }),
+      accessField: (className, field) => this.#field(className, field.name, field.descriptor),
+      element: (array, index) => this.#heap.getElement(elementOf(this.#classOf(array).name.slice(1)), array, index),
+      setElement: (array, index, value) => this.#heap.setElement(elementOf(this.#classOf(array).name.slice(1)), array, index, value),
+      intern: (text, string) => this.#intern(text, string),
+      identityHash: (object) => this.#identityHash(object),
+      cloneObject: (object) => this.#cloneObject(object),
+      initialize: (className) => this.#initialize(this.#link(className, "<clinit>")),
+      isInitialized: (className) => this.#link(className, "<clinit>").state === "initialized",
+      classFile: (className) => this.#classes.get(className)?.file,
+      hasClass: (className) => {
+        const element = className.startsWith("[") ? className.replace(/^\[+/, "") : `L${className};`;
+        const exists = element in PRIMITIVES || (/^L.+;$/.test(element) && this.#parse(element.slice(1, -1)) !== undefined);
+        if (exists) this.#link(className, "<clinit>");
+        return exists;
+      },
+      allocate: (className) => (this.#link(className, "<init>").exports[ALLOCATE] as JavaFunction)() as JavaObject,
+      callers: () => captureFrames(this.#classesByModule).map(({ owner }) => owner.name),
+      currentThread: () => this.#mainThread!,
+      isBooted: () => this.#isBooted,
+      properties: this.#options.properties ?? {},
+      write: (descriptor, bytes) => {
+        if (!this.#options.write) throw new UnimplementedCall("java/io/FileOutputStream", "writeBytes", "出力先がない");
+        this.#options.write(descriptor, bytes);
+      },
+      unimplemented: (className, method, reason) => {
+        throw new UnimplementedCall(className, method, reason);
+      },
       fillInStackTrace: (throwable) => this.#fillInStackTrace(throwable),
       describeNull: (throwable) => {
         const frame = this.#framesOf(throwable)[0];
@@ -627,7 +757,7 @@ export class Jvm {
       raiseStore: (value: number) => raise("ArrayStoreException", externalName(this.#classesById[value]!.name)),
       unimplemented: (index: number) => {
         const { method, reason } = unimplemented[index]!;
-        throw new UnimplementedCall(name, method.name, reason);
+        throw withFullStack(() => new UnimplementedCall(name, method.name, reason));
       },
       // JavaScriptの%は、Javaのdoubleの%と同じ定義
       remainder: (a: number, b: number) => a % b,
@@ -743,7 +873,7 @@ export class Jvm {
       };
     }
     return () => {
-      throw new UnimplementedCall(owner, method.name, `nativeメソッド${key}の実装がない`);
+      throw withFullStack(() => new UnimplementedCall(owner, method.name, `nativeメソッド${key}の実装がない`));
     };
   }
 }

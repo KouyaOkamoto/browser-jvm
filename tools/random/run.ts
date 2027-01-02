@@ -35,14 +35,14 @@ export function prepare(seed: number, count: number): Prepared {
 }
 
 /** クラス名からソースへの対応を受け取り、コンパイルする */
-export function build(sources: Record<string, string>): Prepared {
+export function build(sources: Record<string, string>, javacOptions: string[] = []): Prepared {
   const names = Object.keys(sources);
   const directory = mkdtempSync(join(tmpdir(), "bjvm-random-"));
   mkdirSync(join(directory, "classes"));
   const files = names.map((name) => join(directory, `${name}.java`));
   names.forEach((name, i) => writeFileSync(files[i]!, sources[name]!));
   const support = buildTestSupport(directory);
-  compileJava(files, join(directory, "classes"), [support.nativeClasses]);
+  compileJava(files, join(directory, "classes"), [support.nativeClasses], javacOptions);
   const classes: Record<string, Uint8Array> = {};
   for (const from of [join(directory, "classes"), support.nativeClasses]) {
     for (const file of readdirSync(from)) classes[file.replace(/\.class$/, "")] = readFileSync(join(from, file));

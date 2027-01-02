@@ -1,11 +1,12 @@
 // フィールドの配置。クラスの親の鎖だけから決まるので、どのモジュールで計算しても同じになる。
 
 import { ACC_STATIC, type ClassFile, type Field, type MemberRef } from "../classfile/parser.ts";
-import { ModuleBuilder, op, structType, type Bytes } from "../wasm/encoder.ts";
+import { ModuleBuilder, op, structType, t, type Bytes } from "../wasm/encoder.ts";
 import { UnimplementedError } from "./method.ts";
 import {
   defineSharedTypes,
   HEADER,
+  HEADER_CLASS,
   HEADER_SIZE,
   kindOf,
   nullableObject,
@@ -103,18 +104,44 @@ export class Layouts {
   }
 }
 
-/** JavaScriptから1つのインスタンスフィールドを読み書きするモジュール。getとsetをエクスポートする */
-export function translateAccess(find: FindClass, target: MemberRef): Uint8Array<ArrayBuffer> {
-  const found = findField(find, target);
-  if (!found || isStatic(found.field)) throw new Error(`フィールド${target.className}.${target.name}がない`);
+/**
+ * JavaScriptから1つのフィールドを読み書きするモジュール。getとsetをエクスポートする。
+ * 最初の引数は、インスタンスフィールドならオブジェクト、staticフィールドなら入れ物
+ */
+export function translateAccess(find: FindClass, owner: ClassFile, field: Field): Uint8Array<ArrayBuffer> {
   const m = new ModuleBuilder();
   defineSharedTypes(m);
-  const { type, index } = new Layouts(m, find).instanceField(found.owner, found.field);
-  const value = wasmType[kindOf(target.descriptor)];
-  const sign = signOf(target.descriptor);
+  const layouts = new Layouts(m, find);
+  const { type, index } = isStatic(field)
+    ? { type: layouts.statics(owner), index: staticFields(owner).indexOf(field) }
+    : layouts.instanceField(owner, field);
+  const holder = isStatic(field) ? t.anyref : nullableObject;
+  const value = wasmType[kindOf(field.descriptor)];
+  const sign = signOf(field.descriptor);
   const get = sign === "S" ? op.structGetS : sign === "U" ? op.structGetU : op.structGet;
   const object = [...op.localGet(0), ...op.refCast(type)];
-  m.exportFunc("get", m.define(m.func([nullableObject], [value]), [], [...object, ...get(type, index)]));
-  m.exportFunc("set", m.define(m.func([nullableObject, value], []), [], [...object, ...op.localGet(1), ...op.structSet(type, index)]));
+  m.exportFunc("get", m.define(m.func([holder], [value]), [], [...object, ...get(type, index)]));
+  m.exportFunc("set", m.define(m.func([holder, value], []), [], [...object, ...op.localGet(1), ...op.structSet(type, index)]));
+  return m.build();
+}
+
+/** 配列ではないオブジェクトを写す関数cloneをエクスポートする。ハッシュ値とロックは引き継がない */
+export function translateClone(find: FindClass, file: ClassFile): Uint8Array<ArrayBuffer> {
+  const m = new ModuleBuilder();
+  defineSharedTypes(m);
+  const layouts = new Layouts(m, find);
+  const { type } = layouts.instance(file);
+  const chain: ClassFile[] = [];
+  for (let each = file; each.superName !== null; each = find(each.superName)) chain.unshift(each);
+  const body = [
+    ...op.localGet(0), ...op.structGet(OBJECT, HEADER_CLASS), ...op.i32Const(0), ...op.refNullAny,
+    ...chain.flatMap((owner) => ownFields(owner).flatMap((field) => {
+      const at = layouts.instanceField(owner, field);
+      const get = signOf(field.descriptor) ? op.structGetS : op.structGet;
+      return [...op.localGet(0), ...op.refCast(at.type), ...get(at.type, at.index)];
+    })),
+    ...op.structNew(type),
+  ];
+  m.exportFunc("clone", m.define(m.func([nullableObject], [nullableObject]), [], body));
   return m.build();
 }
