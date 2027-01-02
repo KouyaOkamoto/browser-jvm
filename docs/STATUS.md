@@ -14,9 +14,9 @@ PRはすべて `phase-1` に出す。後のブランチは前のブランチの�
 
 | # | 内容 | ブランチ | 状態 |
 | --- | --- | --- | --- |
-| 1 | classファイルの解析（`StackMapTable` を含む） | `claude/phase1-01-classfile` | PR #12。レビュー待ち |
-| 2 | メソッドからWasmへの変換、4つの数値型の演算と比較と型変換、分岐、ループ、switch、再帰、staticメソッド呼び出し | `claude/phase1-02-translate` | PR #13。レビュー待ち |
-| 3 | ランダムな計算プログラム1,000個での比較（NodeとChrome） | `claude/phase1-03-random` | PR #14。レビュー待ち |
+| 1 | classファイルの解析（`StackMapTable` を含む） | `claude/phase1-01-classfile` | PR #12。マージ済み |
+| 2 | メソッドからWasmへの変換、4つの数値型の演算と比較と型変換、分岐、ループ、switch、再帰、staticメソッド呼び出し | `claude/phase1-02-translate` | PR #13。レビューの指摘を修正し、再レビュー待ち |
+| 3 | ランダムな計算プログラム1,000個での比較（NodeとChrome） | `claude/phase1-03-random` | PR #14。レビューは問題なし。#13の修正を取り込み済み |
 | 4 | `phase-1` から `main` へのPRと、フェーズ1の報告 | `phase-1` | 未着手 |
 
 ## Koyaさんの決定
@@ -40,7 +40,7 @@ PRはすべて `phase-1` に出す。後のブランチは前のブランチの�
 
 ## 次の一手
 
-- タスク1〜3のPRを、レビューで問題がなければ番号順に `phase-1` へマージする。
+- タスク2と3のPRを、再レビューで問題がなければ番号順に `phase-1` へマージする。
 - `phase-1` から `main` へのPRを1本作り、フェーズ1を報告して止まる。
 
 ## 未解決の問題

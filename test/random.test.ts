@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ACC_NATIVE, parseClass } from "../src/classfile/parser.ts";
 import { decode } from "../src/translate/instructions.ts";
+import { MANY_BRANCHES, WIDE_OVERFLOWS } from "./support/generated.ts";
 import { generateProgram } from "../tools/random/generate.ts";
 import { build, prepare, runInChrome, runInJava, runInNode, type Outcome } from "../tools/random/run.ts";
 
@@ -60,16 +61,20 @@ test("同じ種からは、同じプログラムができる", () => {
   assert.notEqual(generateProgram(7, "P"), generateProgram(8, "P"));
 });
 
-test("境界値、分岐、例外、スタックの使いすぎのプログラムが、Chromeでも本物と一致する", async (t) => {
-  const files = ["Boundaries", "ControlFlow", "DivideByZero", "Overflow"];
+test("境界値、分岐、例外、丸め、スタックの使いすぎのプログラムが、Chromeでも本物と一致する", async (t) => {
+  const files = ["Boundaries", "ControlFlow", "DivideByZero", "Overflow", "Rounding"];
   const source = (name: string) => readFileSync(new URL(`fixtures/calc/${name}.java`, import.meta.url), "utf8");
-  const compiled = build(Object.fromEntries(files.map((name) => [name, source(name)])));
+  const compiled = build({
+    ...Object.fromEntries(files.map((name) => [name, source(name)])),
+    ...WIDE_OVERFLOWS,
+    ...MANY_BRANCHES,
+  });
   t.after(compiled.dispose);
   // 1つのファイルに、mainを持つクラスがいくつもある
   const names = Object.keys(compiled.classes).filter((name) =>
     parseClass(compiled.classes[name]!).methods.some((method) => method.name === "main"),
   );
-  assert.ok(names.length > files.length);
+  assert.ok(names.length > files.length + Object.keys(WIDE_OVERFLOWS).length);
   const prepared = { ...compiled, names };
   const expected = runInJava(prepared);
   assert.ok(expected.some(({ end }) => end === "java.lang.StackOverflowError"));
