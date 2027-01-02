@@ -52,7 +52,9 @@ export interface TranslatedMethod {
 
 /** 1回の呼び出しが使うスタックの見積もり (バイト)。実際より小さくならないように選ぶ */
 const FRAME_BASE = 96;
-const FRAME_VALUE = 8;
+const FRAME_VALUE = 12;
+/** これより値の多いメソッドは、1段だけで残りのスタックを使い切るおそれがある */
+const MAX_VALUES = 30_000;
 
 // 型ごとの命令。添字はiload、iaddなどと同じ int, long, float, double, 参照 の順
 const KINDS: readonly Kind[] = ["i", "l", "f", "d", "a"];
@@ -175,17 +177,18 @@ class MethodTranslator {
       },
       alwaysDispatch,
     );
-    return { locals: this.#locals, body: this.#withStackCheck() };
+    const values = this.#params.length + this.#locals.length + code.maxStack;
+    if (values > MAX_VALUES) throw new UnimplementedError(`ローカル変数とスタックが多すぎるメソッド (${values}個)`);
+    return { locals: this.#locals, body: this.#withStackCheck(values) };
   }
 
   /**
    * 呼び出しのたびに残りのスタックを減らし、なくなったらStackOverflowErrorにする。
    * Wasm自身のスタックが尽きると、Javaの例外にできないため
    */
-  #withStackCheck(): number[] {
+  #withStackCheck(values: number): number[] {
     if (this.#savedStack === undefined) return this.out;
     const { stackLeft, raise } = this.#linker;
-    const values = this.#params.length + this.#locals.length + this.#method.code!.maxStack;
     return [
       ...op.globalGet(stackLeft), ...op.localTee(this.#savedStack),
       ...op.i32Const(FRAME_BASE + FRAME_VALUE * values), ...op.i32Sub, ...op.globalSet(stackLeft),

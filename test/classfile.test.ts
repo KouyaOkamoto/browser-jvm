@@ -63,4 +63,15 @@ test("壊れたclassファイルと、対応しない版を拒否する", () => 
   assert.throws(() => parseClass(header(69)), ClassFormatError, "途中で終わるファイル");
   assert.throws(() => parseClass(header(70)), /70/);
   assert.throws(() => parseClass(header(69, 0xffff)), /プレビュー/);
+  assert.throws(() => parseClass(header(69, 5)), /69\.5/);
+});
+
+test("変形UTF-8として正しくない名前を拒否する", () => {
+  // 定数プールに文字列が1つだけあるファイル。文字列が正しければ、その後ろで「途中で終わっている」になる
+  const parse = (...text: number[]) => () =>
+    parseClass(Uint8Array.of(0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 69, 0, 2, 1, 0, text.length, ...text));
+  assert.throws(parse(0x41, 0xc0, 0x80, 0xe3, 0x81, 0x82), /途中で終わっている/);
+  for (const text of [[0xe3, 0x81], [0xc3], [0xc3, 0x41], [0xe3, 0x81, 0x41], [0x00], [0x80], [0xf0, 0x9f, 0x98, 0x80]]) {
+    assert.throws(parse(...text), /変形UTF-8/, text.join(" "));
+  }
 });
