@@ -58,15 +58,10 @@ test("終わらない再帰は、1段の大きさによらずStackOverflowError�
 
 test("未実装の機能は、メソッド名つきのエラーで落ちる", async () => {
   const cases = {
-    UsesLibrary: ["java.lang.Math.max", "int 1\n"],
+    UsesLibrary: ["java.lang.Math.<clinit>", "int 1\n"],
     UsesNative: ["UsesNative.missing", ""],
-    UsesArray: ["UsesArray.length", "int 2\n"],
     UsesInitializer: ["UsesInitializer.<clinit>", ""],
     UsesCatch: ["UsesCatch.caught", ""],
-    UsesArguments: ["UsesArguments.main", ""],
-    DirectInterface: ["WithDefault.<clinit>", ""],
-    IndirectInterface: ["WithDefault.<clinit>", ""],
-    ParentInterface: ["WithDefault.<clinit>", ""],
   };
   for (const [name, [method, stdout]] of Object.entries(cases)) {
     const run = await runTarget(browserJvmTarget, program(name));
@@ -102,8 +97,9 @@ test("変数の多い再帰も、StackOverflowErrorになる", async () => {
   );
 });
 
-test("mainの引数と、初期化されないインターフェースを正しく扱う", async () => {
-  for (const name of ["Arguments", "UninitializedInterface", "InterfaceMain"]) await assertMatches(name);
+test("mainの引数、配列の長さ、親のインターフェースの初期化が本物と一致する", async () => {
+  const names = ["Arguments", "UsesArguments", "UsesArray", "UninitializedInterface", "InterfaceMain"];
+  for (const name of [...names, "DirectInterface", "IndirectInterface", "ParentInterface"]) await assertMatches(name);
 });
 
 test("longからfloatへの変換は、1回で丸める", async () => {

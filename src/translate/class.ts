@@ -1,6 +1,7 @@
 // 1つのクラスを、1つのWasmモジュールに変換する。
 
 import {
+  ACC_NATIVE,
   ACC_STATIC,
   ACC_SYNCHRONIZED,
   parseDescriptor,
@@ -8,95 +9,440 @@ import {
   type MemberRef,
   type Method,
 } from "../classfile/parser.ts";
-import { ModuleBuilder, op, t } from "../wasm/encoder.ts";
-import { kindOf, translateMethod, UnimplementedError, wasmType, type Linker } from "./method.ts";
+import { ModuleBuilder, op, t, type Bytes } from "../wasm/encoder.ts";
+import { findField, Layouts, staticFields, type FindClass } from "./layout.ts";
+import { translateMethod, UnimplementedError, type FieldAccess, type Linker } from "./method.ts";
+import {
+  CLASS,
+  CLASS_FIELDS,
+  defineSharedTypes,
+  FUNCTIONS,
+  HEADER_CLASS,
+  kindOf,
+  nullableClass,
+  nullableObject,
+  OBJECT,
+  signOf,
+  wasmType,
+} from "./types.ts";
+
+/** ほかのメソッドへの参照。Wasmのコードは、配列の添字で実行時に問い合わせる */
+export interface Reference extends MemberRef {
+  isStatic: boolean;
+}
 
 export interface TranslatedClass {
   bytes: Uint8Array<ArrayBuffer>;
-  /** ほかから呼び出すメソッド。Wasmのコードは、この配列の添字で実行時に問い合わせる */
-  references: MemberRef[];
+  references: Reference[];
+  /** ほかのクラスの名前。referencesと同じように、添字で問い合わせる */
+  classNames: string[];
+  /** nativeメソッド。インポートのnativeの番号に対応する */
+  natives: Method[];
   /** 変換できなかったメソッド。呼ばれたときに、この配列の添字を渡して失敗する */
   unimplemented: { method: Method; reason: string }[];
 }
 
 /** エクスポートする関数の名前。名前と型の組は、クラスの中で重ならない */
 export const exportName = (method: { name: string; descriptor: string }): string => method.name + method.descriptor;
+/** クラスの初期化を進める関数と、staticフィールドの入れ物を返す関数の名前。メソッドの名前とは重ならない */
+export const INITIALIZE = "initialize";
+export const STATICS = "statics";
 
-export function functionType(m: ModuleBuilder, descriptor: string): number {
-  const { params, result } = parseDescriptor(descriptor);
-  return m.func(
-    params.map((param) => wasmType[kindOf(param)]),
-    result === "V" ? [] : [wasmType[kindOf(result)]],
-  );
+/** Wasmのコードから呼ぶJavaScriptの関数。引数と結果の型 */
+const IMPORTS = {
+  raise: [[t.i32], []],
+  raiseIndex: [[t.i32, t.i32], []],
+  raiseNegativeSize: [[t.i32], []],
+  raiseCast: [[t.i32, t.i32], []],
+  raiseStore: [[t.i32], []],
+  unimplemented: [[t.i32], []],
+  remainder: [[t.f64, t.f64], [t.f64]],
+  /** staticメソッドか、決まった相手を呼ぶメソッド */
+  resolve: [[t.i32], [t.funcref]],
+  /** 仮想メソッドの番号 */
+  slot: [[t.i32], [t.i32]],
+  /** インターフェースのメソッドを、オブジェクトのクラスの番号から探す */
+  lookup: [[t.i32, t.i32], [t.funcref]],
+  classOf: [[t.i32], [nullableClass]],
+  /** ほかのクラスの初期化の関数と、終わったか、staticフィールドの入れ物 */
+  initializerOf: [[t.i32], [t.funcref]],
+  isInitialized: [[t.i32], [t.i32]],
+  staticsOf: [[t.i32], [t.anyref]],
+  /** このクラスの初期化を始めてよいか。先に初期化する親を返し、終わりを記録する */
+  beginInitialization: [[], [t.i32]],
+  parentInitializer: [[t.i32], [t.funcref]],
+  endInitialization: [[], []],
+  isSubclass: [[t.i32, t.i32], [t.i32]],
+  canStore: [[t.i32, t.i32], [t.i32]],
+  cloneArray: [[nullableObject], [nullableObject]],
+  /** 多次元配列の長さを、外側から1つずつ渡す */
+  pushDimension: [[t.i32], []],
+  newMultiArray: [[t.i32], [nullableObject]],
+} as const satisfies Record<string, readonly [readonly Bytes[], readonly Bytes[]]>;
+export type ImportName = keyof typeof IMPORTS;
+
+const classIdOf = (object: readonly number[]): number[] => [
+  ...object, ...op.structGet(OBJECT, HEADER_CLASS), ...op.structGet(CLASS, CLASS_FIELDS.id),
+];
+
+export function translateClass(
+  classFile: ClassFile,
+  find: FindClass,
+  options: { alwaysDispatch?: boolean } = {},
+): TranslatedClass {
+  return new ClassTranslator(classFile, find).translate(options);
 }
 
-export function translateClass(classFile: ClassFile, options: { alwaysDispatch?: boolean } = {}): TranslatedClass {
-  const m = new ModuleBuilder();
-  const types = new Map<string, number>();
-  const typeOf = (descriptor: string): number => {
-    let type = types.get(descriptor);
-    if (type === undefined) types.set(descriptor, (type = functionType(m, descriptor)));
-    return type;
-  };
+class ClassTranslator implements Linker {
+  readonly #file: ClassFile;
+  readonly #find: FindClass;
+  readonly #m = new ModuleBuilder();
+  readonly #layouts: Layouts;
+  readonly #functionTypes = new Map<string, number>();
+  readonly #imports = {} as Record<ImportName, number>;
+  readonly #references: Reference[] = [];
+  readonly #classNames: string[] = [];
+  readonly #natives: Method[];
+  readonly #own = new Map<string, { method: Method; index: number }>();
+  /** 変換した命令から呼ぶ、モジュールの中の小さな関数。メソッドの後に定義する */
+  readonly #helpers: { type: number; locals: Bytes[]; body: number[] }[] = [];
+  readonly #helperNumbers = new Map<string, number>();
+  readonly #firstHelper: number;
+  /** ()->() の型。初期化の関数の型 */
+  readonly #procedure: number;
+  readonly #ownStatics: number;
+  readonly stackLeft: number;
 
-  const takesNumber = m.func([t.i32], []);
-  const raise = m.importFunc("jvm", "raise", takesNumber);
-  const unimplementedCall = m.importFunc("jvm", "unimplemented", takesNumber);
-  const resolve = m.importFunc("jvm", "resolve", m.func([t.i32], [t.funcref]));
-  const remainder = m.importFunc("jvm", "remainder", m.func([t.f64, t.f64], [t.f64]));
-  const stackLeft = m.importGlobal("jvm", "stackLeft", t.i32);
-  const firstFunction = remainder + 1;
-
-  const methods = classFile.methods.filter((method) => method.code && method.flags & ACC_STATIC);
-  const ownFunctions = new Map(methods.map((method, i) => [exportName(method), firstFunction + i]));
-  const references: MemberRef[] = [];
-  const callees = new Map<string, number[]>();
-
-  /**
-   * 呼び出す関数の参照を変数に持つ。初回だけJavaScriptに問い合わせ、戻ってきてからWasmの中で呼ぶ。
-   * JavaScriptを挟んで呼ぶと、JSPIで中断できなくなるため
-   */
-  const callThroughReference = (target: MemberRef): number[] => {
-    const key = `${target.className}.${exportName(target)}`;
-    let call = callees.get(key);
-    if (!call) {
-      const type = typeOf(target.descriptor);
-      const callee = m.global(t.refNull(type), op.refNull(type));
-      call = [
-        ...op.globalGet(callee), ...op.refIsNull,
-        ...op.ifStart(),
-        ...op.i32Const(references.length), ...op.call(resolve), ...op.refCast(type), ...op.globalSet(callee),
-        ...op.end,
-        ...op.globalGet(callee), ...op.callRef(type),
-      ];
-      references.push(target);
-      callees.set(key, call);
+  constructor(file: ClassFile, find: FindClass) {
+    this.#file = file;
+    this.#find = find;
+    const m = this.#m;
+    defineSharedTypes(m);
+    this.#layouts = new Layouts(m, find);
+    this.#procedure = m.func([], []);
+    for (const [name, [params, results]] of Object.entries(IMPORTS)) {
+      this.#imports[name as ImportName] = m.importFunc("jvm", name, m.func(params, results));
     }
-    return call;
-  };
-  const linker: Linker = {
-    raise,
-    remainder,
-    stackLeft,
-    invokeStatic: (target) => {
-      const own = target.className === classFile.name ? ownFunctions.get(exportName(target)) : undefined;
-      return own === undefined ? callThroughReference(target) : op.call(own);
-    },
-  };
-
-  const unimplemented: TranslatedClass["unimplemented"] = [];
-  for (const method of methods) {
-    let translated;
-    try {
-      if (method.flags & ACC_SYNCHRONIZED) throw new UnimplementedError("synchronizedのメソッド");
-      translated = translateMethod(classFile, method, linker, options);
-    } catch (error) {
-      if (!(error instanceof UnimplementedError)) throw error;
-      const call = [...op.i32Const(unimplemented.length), ...op.call(unimplementedCall), ...op.unreachable];
-      translated = { locals: [], body: call };
-      unimplemented.push({ method, reason: error.message });
+    this.#natives = file.methods.filter((method) => method.flags & ACC_NATIVE);
+    let next = 0;
+    const nativeImports = this.#natives.map((method, i) =>
+      m.importFunc("native", String(i), this.#functionType(method.descriptor, (method.flags & ACC_STATIC) !== 0)),
+    );
+    next = (nativeImports.at(-1) ?? Object.values(this.#imports).at(-1)!) + 1;
+    for (const method of file.methods) {
+      const native = this.#natives.indexOf(method);
+      if (native >= 0) this.#own.set(exportName(method), { method, index: nativeImports[native]! });
+      else if (method.code) this.#own.set(exportName(method), { method, index: next++ });
     }
-    m.exportFunc(exportName(method), m.define(typeOf(method.descriptor), translated.locals, translated.body));
+    this.#firstHelper = next;
+    this.stackLeft = m.importGlobal("jvm", "stackLeft", t.i32);
+    this.#ownStatics = this.#defineStatics();
   }
-  return { bytes: m.build(), references, unimplemented };
+
+  translate(options: { alwaysDispatch?: boolean }): TranslatedClass {
+    const m = this.#m;
+    const unimplemented: TranslatedClass["unimplemented"] = [];
+    for (const { method, index } of this.#own.values()) {
+      if (method.code) {
+        let translated;
+        try {
+          if (method.flags & ACC_SYNCHRONIZED) throw new UnimplementedError("synchronizedのメソッド");
+          translated = translateMethod(this.#file, method, this, options);
+        } catch (error) {
+          if (!(error instanceof UnimplementedError)) throw error;
+          const body = [...op.i32Const(unimplemented.length), ...this.call("unimplemented"), ...op.unreachable];
+          translated = { locals: [], body };
+          unimplemented.push({ method, reason: error.message });
+        }
+        const type = this.#functionType(method.descriptor, (method.flags & ACC_STATIC) !== 0);
+        if (m.define(type, translated.locals, translated.body) !== index) throw new Error("関数の番号がずれた");
+      }
+      m.exportFunc(exportName(method), index);
+    }
+    m.exportFunc(INITIALIZE, this.#defineInitializer());
+    m.exportFunc(STATICS, this.#helper("statics", [], [t.anyref], () => op.globalGet(this.#ownStatics)));
+    for (const { type, locals, body } of this.#helpers) m.define(type, locals, body);
+    return {
+      bytes: m.build(),
+      references: this.#references,
+      classNames: this.#classNames,
+      natives: this.#natives,
+      unimplemented,
+    };
+  }
+
+  call(name: ImportName): number[] {
+    return op.call(this.#imports[name]);
+  }
+
+  #functionType(descriptor: string, isStatic: boolean): number {
+    const { params, result } = parseDescriptor(descriptor);
+    return this.#typeOf(
+      [...(isStatic ? [] : [nullableObject]), ...params.map((param) => wasmType[kindOf(param)])],
+      result === "V" ? [] : [wasmType[kindOf(result)]],
+    );
+  }
+
+  #typeOf(params: readonly Bytes[], results: readonly Bytes[]): number {
+    const key = `${params.join(";")}>${results.join(";")}`;
+    let type = this.#functionTypes.get(key);
+    if (type === undefined) this.#functionTypes.set(key, (type = this.#m.func(params, results)));
+    return type;
+  }
+
+  /** 同じ名前の関数は1度だけ作る。bodyは、番号が決まった後に呼ぶ */
+  #helper(
+    name: string,
+    params: readonly Bytes[],
+    results: readonly Bytes[],
+    body: () => readonly number[],
+    locals: Bytes[] = [],
+  ): number {
+    const known = this.#helperNumbers.get(name);
+    if (known !== undefined) return known;
+    const helper = { type: this.#typeOf(params, results), locals, body: [] as number[] };
+    const number = this.#firstHelper + this.#helpers.push(helper) - 1;
+    this.#helperNumbers.set(name, number);
+    helper.body = [...body()];
+    return number;
+  }
+
+  #classNumber(name: string): number {
+    const known = this.#classNames.indexOf(name);
+    return known >= 0 ? known : this.#classNames.push(name) - 1;
+  }
+
+  /** staticフィールドの入れ物を作る。数値の定数は、クラスの初期化より前から入っている */
+  #defineStatics(): number {
+    const type = this.#layouts.statics(this.#file);
+    const values = staticFields(this.#file).map(({ descriptor, constantIndex }) => {
+      const constant = constantIndex === undefined ? undefined : this.#file.constants.get(constantIndex);
+      switch (kindOf(descriptor)) {
+        case "i": return op.i32Const(constant?.tag === "int" ? constant.value : 0);
+        case "l": return op.i64Const(constant?.tag === "long" ? constant.value : 0n);
+        case "f": return op.f32Const(constant?.tag === "float" ? constant.bits : 0);
+        case "d": return op.f64Const(constant?.tag === "double" ? constant.bits : 0n);
+        case "a": return op.refNull(OBJECT);
+      }
+    });
+    return this.#m.global(t.refNull(type), [...values.flat(), ...op.structNew(type)]);
+  }
+
+  /** 親を先に初期化してから<clinit>を呼ぶ。間にJavaScriptを挟まないので、途中で中断できる */
+  #defineInitializer(): number {
+    const own = this.#own.get("<clinit>()V");
+    return this.#helper(
+      INITIALIZE, [], [],
+      () => [
+        ...this.call("beginInitialization"), ...op.i32Eqz, ...op.ifStart(), ...op.return, ...op.end,
+        ...op.blockStart, ...op.loopStart,
+        ...op.localGet(0), ...this.call("parentInitializer"), ...op.localTee(1), ...op.refIsNull, ...op.brIf(1),
+        ...op.localGet(0), ...op.i32Const(1), ...op.i32Add, ...op.localSet(0),
+        ...op.localGet(1), ...op.refCast(this.#procedure), ...op.callRef(this.#procedure),
+        ...op.br(0), ...op.end, ...op.end,
+        ...(own ? op.call(own.index) : []),
+        ...this.call("endInitialization"),
+      ],
+      [t.i32, t.funcref],
+    );
+  }
+
+  /** クラスが初期化されていることを保証する。自分のクラスなら、コードが動いている時点で始まっている */
+  #ensureInitialized(name: string): number[] {
+    if (name === this.#file.name) return [];
+    const number = this.#classNumber(name);
+    return op.call(
+      this.#helper(`initialize ${name}`, [], [], () => {
+        const done = this.#m.global(t.i32, op.i32Const(0));
+        return [
+          ...op.globalGet(done), ...op.ifStart(), ...op.return, ...op.end,
+          ...op.i32Const(number), ...this.call("initializerOf"), ...op.refCast(this.#procedure), ...op.callRef(this.#procedure),
+          ...op.i32Const(number), ...this.call("isInitialized"), ...op.globalSet(done),
+        ];
+      }),
+    );
+  }
+
+  classOf(name: string): number[] {
+    return op.call(
+      this.#helper(`class ${name}`, [], [nullableClass], () => {
+        const cache = this.#m.global(nullableClass, op.refNull(CLASS));
+        return [
+          ...op.globalGet(cache), ...op.refIsNull,
+          ...op.ifStart(), ...op.i32Const(this.#classNumber(name)), ...this.call("classOf"), ...op.globalSet(cache), ...op.end,
+          ...op.globalGet(cache),
+        ];
+      }),
+    );
+  }
+
+  newObject(name: string): number[] {
+    const { type } = this.#layouts.instance(this.#find(name));
+    return op.call(
+      this.#helper(
+        `new ${name}`, [], [nullableObject],
+        () => [
+          ...this.#ensureInitialized(name),
+          ...op.structNewDefault(type), ...op.localTee(0),
+          ...this.classOf(name), ...op.structSet(OBJECT, HEADER_CLASS),
+          ...op.localGet(0),
+        ],
+        [nullableObject],
+      ),
+    );
+  }
+
+  newMultiArray(name: string): number[] {
+    return [...op.i32Const(this.#classNumber(name)), ...this.call("newMultiArray")];
+  }
+
+  field(target: MemberRef, isStatic: boolean): FieldAccess {
+    const found = findField(this.#find, target);
+    if (!found) throw new UnimplementedError(`フィールド${target.className}.${target.name}が見つからない`);
+    const { owner, field } = found;
+    if (((field.flags & ACC_STATIC) !== 0) !== isStatic) throw new UnimplementedError(`staticかどうかが違うフィールド${target.name}`);
+    const sign = signOf(field.descriptor);
+    if (!isStatic) return { ...this.#layouts.instanceField(owner, field), sign, holder: [] };
+    if (field.constantIndex !== undefined && kindOf(field.descriptor) === "a") throw new UnimplementedError("文字列の定数");
+    const type = this.#layouts.statics(owner);
+    return { type, index: staticFields(owner).indexOf(field), sign, holder: this.#staticsOf(owner.name, type) };
+  }
+
+  #staticsOf(name: string, type: number): number[] {
+    if (name === this.#file.name) return op.globalGet(this.#ownStatics);
+    return op.call(
+      this.#helper(`statics ${name}`, [], [t.refNull(type)], () => {
+        const cache = this.#m.global(t.refNull(type), op.refNull(type));
+        return [
+          ...this.#ensureInitialized(name),
+          ...op.globalGet(cache), ...op.refIsNull,
+          ...op.ifStart(),
+          ...op.i32Const(this.#classNumber(name)), ...this.call("staticsOf"), ...op.refCast(type), ...op.globalSet(cache),
+          ...op.end,
+          ...op.globalGet(cache),
+        ];
+      }),
+    );
+  }
+
+  /** 決まった相手を呼ぶ。引数はすでにスタックにある */
+  invokeDirect(target: MemberRef, isStatic: boolean): number[] {
+    const own = target.className === this.#file.name ? this.#own.get(exportName(target)) : undefined;
+    if (own && ((own.method.flags & ACC_STATIC) !== 0) === isStatic) return op.call(own.index);
+    const type = this.#functionType(target.descriptor, isStatic);
+    // 初回だけJavaScriptに問い合わせ、戻ってきてからWasmの中で呼ぶ。JavaScriptを挟んで呼ぶと、JSPIで中断できなくなるため
+    const callee = this.#helper(`direct ${isStatic} ${target.className}.${exportName(target)}`, [], [t.refNull(type)], () => {
+      const cache = this.#m.global(t.refNull(type), op.refNull(type));
+      const reference = this.#references.push({ ...target, isStatic }) - 1;
+      return [
+        ...op.globalGet(cache), ...op.refIsNull,
+        ...op.ifStart(), ...op.i32Const(reference), ...this.call("resolve"), ...op.refCast(type), ...op.globalSet(cache), ...op.end,
+        ...op.globalGet(cache),
+      ];
+    });
+    // staticメソッドは、宣言したクラスを初期化してから呼ぶ。どのクラスかは実行時に決まるので、resolveの側で確かめる
+    return [...(isStatic ? this.#ensureInitialized(this.#declaringClass(target)) : []), ...op.call(callee), ...op.callRef(type)];
+  }
+
+  /** staticメソッドを宣言しているクラス。見つからなければ、呼び出したときのエラーに任せる */
+  #declaringClass(target: MemberRef): string {
+    for (let name: string | null = target.className; name !== null; ) {
+      const file = this.#find(name);
+      if (file.methods.some((m) => m.name === target.name && m.descriptor === target.descriptor)) return name;
+      name = file.superName;
+    }
+    return target.className;
+  }
+
+  /** オブジェクトのクラスで決まる相手を呼ぶ。receiverはオブジェクトを読む命令で、引数はすでにスタックにある */
+  invokeVirtual(target: MemberRef, receiver: readonly number[]): number[] {
+    const type = this.#functionType(target.descriptor, false);
+    const key = `${target.className}.${exportName(target)}`;
+    const slot = this.#helper(`slot ${key}`, [], [t.i32], () => {
+      const cache = this.#m.global(t.i32, op.i32Const(-1));
+      const reference = this.#references.push({ ...target, isStatic: false }) - 1;
+      return [
+        ...op.globalGet(cache), ...op.i32Const(0), ...op.i32LtS,
+        ...op.ifStart(), ...op.i32Const(reference), ...this.call("slot"), ...op.globalSet(cache), ...op.end,
+        ...op.globalGet(cache),
+      ];
+    });
+    return [
+      ...receiver, ...op.structGet(OBJECT, HEADER_CLASS), ...op.structGet(CLASS, CLASS_FIELDS.methods),
+      ...op.call(slot), ...op.arrayGet(FUNCTIONS), ...op.refCast(type), ...op.callRef(type),
+    ];
+  }
+
+  invokeInterface(target: MemberRef, receiver: readonly number[]): number[] {
+    const type = this.#functionType(target.descriptor, false);
+    const find = this.#helper(
+      `interface ${target.className}.${exportName(target)}`, [nullableObject], [t.refNull(type)],
+      () => {
+        const lastClass = this.#m.global(nullableClass, op.refNull(CLASS));
+        const lastMethod = this.#m.global(t.refNull(type), op.refNull(type));
+        const reference = this.#references.push({ ...target, isStatic: false }) - 1;
+        return [
+          ...op.localGet(0), ...op.structGet(OBJECT, HEADER_CLASS), ...op.localTee(1),
+          ...op.globalGet(lastClass), ...op.refEq, ...op.i32Eqz,
+          ...op.ifStart(),
+          ...op.i32Const(reference), ...op.localGet(1), ...op.structGet(CLASS, CLASS_FIELDS.id), ...this.call("lookup"),
+          ...op.refCast(type), ...op.globalSet(lastMethod),
+          ...op.localGet(1), ...op.globalSet(lastClass),
+          ...op.end,
+          ...op.globalGet(lastMethod),
+        ];
+      },
+      [nullableClass],
+    );
+    return [...receiver, ...op.call(find), ...op.callRef(type)];
+  }
+
+  /** nullではないオブジェクトがクラスのインスタンスかを調べる。最後に成功したクラスと失敗したクラスを覚える */
+  isInstance(name: string): number[] {
+    return op.call(
+      this.#helper(
+        `instance ${name}`, [nullableObject], [t.i32],
+        () => {
+          const yes = this.#m.global(nullableClass, op.refNull(CLASS));
+          const no = this.#m.global(nullableClass, op.refNull(CLASS));
+          const isLast = (cache: number) => [...op.localGet(1), ...op.globalGet(cache), ...op.refEq];
+          return [
+            ...op.localGet(0), ...op.structGet(OBJECT, HEADER_CLASS), ...op.localSet(1),
+            ...isLast(yes), ...op.ifStart(), ...op.i32Const(1), ...op.return, ...op.end,
+            ...isLast(no), ...op.ifStart(), ...op.i32Const(0), ...op.return, ...op.end,
+            ...op.localGet(1), ...op.structGet(CLASS, CLASS_FIELDS.id), ...op.i32Const(this.#classNumber(name)),
+            ...this.call("isSubclass"), ...op.localTee(2),
+            ...op.ifStart(), ...op.localGet(1), ...op.globalSet(yes),
+            ...op.else, ...op.localGet(1), ...op.globalSet(no), ...op.end,
+            ...op.localGet(2),
+          ];
+        },
+        [nullableClass, t.i32],
+      ),
+    );
+  }
+
+  raiseCast(name: string, object: readonly number[]): number[] {
+    return [...classIdOf(object), ...op.i32Const(this.#classNumber(name)), ...this.call("raiseCast"), ...op.unreachable];
+  }
+
+  /** 配列と、入れる値 (nullではない) を受け取り、入れられなければ例外にする。最後に成功した組を覚える */
+  checkStore(): number[] {
+    return op.call(
+      this.#helper("store", [nullableObject, nullableObject], [], () => {
+        const array = this.#m.global(nullableClass, op.refNull(CLASS));
+        const value = this.#m.global(nullableClass, op.refNull(CLASS));
+        const classAt = (local: number) => [...op.localGet(local), ...op.structGet(OBJECT, HEADER_CLASS)];
+        return [
+          ...classAt(0), ...op.globalGet(array), ...op.refEq,
+          ...classAt(1), ...op.globalGet(value), ...op.refEq, ...op.i32And,
+          ...op.ifStart(), ...op.return, ...op.end,
+          ...classIdOf(op.localGet(1)), ...classIdOf(op.localGet(0)), ...this.call("canStore"), ...op.i32Eqz,
+          ...op.ifStart(), ...classIdOf(op.localGet(1)), ...this.call("raiseStore"), ...op.unreachable, ...op.end,
+          ...classAt(0), ...op.globalSet(array),
+          ...classAt(1), ...op.globalSet(value),
+        ];
+      }),
+    );
+  }
 }

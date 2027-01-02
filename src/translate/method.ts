@@ -1,6 +1,7 @@
 // 1つのメソッドのバイトコードを、Wasmの関数の中身に変換する。
 
 import {
+  ACC_STATIC,
   parseDescriptor,
   type ClassFile,
   type MemberRef,
@@ -8,41 +9,57 @@ import {
   type VerificationType,
 } from "../classfile/parser.ts";
 import { op, t, type Bytes } from "../wasm/encoder.ts";
+import type { ImportName } from "./class.ts";
 import { decode, isReturn, isSwitch, splitBlocks, type Block, type Instruction } from "./instructions.ts";
 import { emitControlFlow } from "./structure.ts";
+import {
+  ARRAY,
+  ARRAY_DATA,
+  ARRAY_LENGTH,
+  arrayTypes,
+  elementOf,
+  kindOf,
+  newArray,
+  OBJECT,
+  wasmType,
+  type Element,
+  type Kind,
+} from "./types.ts";
 
 /** まだ変換できない機能。メッセージはその説明 */
 export class UnimplementedError extends Error {}
 /** classファイルの型のつじつまが合わない */
 export class VerifyError extends Error {}
 
-/** オペランドスタックやローカル変数1つの種類。aは参照 */
-export type Kind = "i" | "l" | "f" | "d" | "a";
-
-export const wasmType: Record<Kind, Bytes> = { i: t.i32, l: t.i64, f: t.f32, d: t.f64, a: t.anyref };
-
-export function kindOf(descriptor: string): Kind {
-  switch (descriptor[0]) {
-    case "J": return "l";
-    case "F": return "f";
-    case "D": return "d";
-    case "L": case "[": return "a";
-    default: return "i";
-  }
-}
-
 /** JVMが投げる例外の番号。Wasmのコードは番号だけを渡す */
-export const RAISE = { arithmetic: 0, stackOverflow: 1 } as const;
+export const RAISE = { arithmetic: 0, stackOverflow: 1, nullPointer: 2 } as const;
+
+/** フィールドの読み書きに使う構造体 */
+export interface FieldAccess {
+  type: number;
+  index: number;
+  /** 詰めて持つ型を読むときの符号の扱い */
+  sign: "S" | "U" | undefined;
+  /** staticフィールドの入れ物を積む命令 */
+  holder: readonly number[];
+}
 
 /** メソッドの外にあるものを使う命令を作る */
 export interface Linker {
-  /** 番号の例外を投げる関数 (i32) -> () */
-  raise: number;
-  /** 浮動小数点数の剰余 (f64, f64) -> f64 */
-  remainder: number;
   /** 残りのスタックの大きさを持つi32のグローバル変数 */
-  stackLeft: number;
-  invokeStatic(target: MemberRef): number[];
+  readonly stackLeft: number;
+  /** JavaScriptの関数を呼ぶ命令 */
+  call(name: ImportName): number[];
+  classOf(name: string): number[];
+  newObject(name: string): number[];
+  newMultiArray(name: string): number[];
+  field(target: MemberRef, isStatic: boolean): FieldAccess;
+  invokeDirect(target: MemberRef, isStatic: boolean): number[];
+  invokeVirtual(target: MemberRef, receiver: readonly number[]): number[];
+  invokeInterface(target: MemberRef, receiver: readonly number[]): number[];
+  isInstance(name: string): number[];
+  raiseCast(name: string, object: readonly number[]): number[];
+  checkStore(): number[];
 }
 
 export interface TranslatedMethod {
@@ -64,6 +81,10 @@ const ARITHMETIC: readonly (readonly (readonly number[] | undefined)[])[] = [
   [op.i32Mul, op.i64Mul, op.f32Mul, op.f64Mul],
   [undefined, undefined, op.f32Div, op.f64Div],
 ];
+/** ialoadからsaload、iastoreからsastoreまでと同じ順 */
+const ARRAY_ELEMENTS: readonly Element[] = ["I", "J", "F", "D", "L", "B", "C", "S"];
+/** newarrayの番号 (4から11) が表す型 */
+const PRIMITIVE_ARRAYS = ["Z", "C", "F", "D", "B", "S", "I", "J"] as const;
 const SHIFTS = [[op.i32Shl, op.i64Shl], [op.i32ShrS, op.i64ShrS], [op.i32ShrU, op.i64ShrU]] as const;
 const LOGIC = [[op.i32And, op.i64And], [op.i32Or, op.i64Or], [op.i32Xor, op.i64Xor]] as const;
 /** i2lからi2sまで (0x85-0x93)。[元、先、命令] */
@@ -119,6 +140,8 @@ class MethodTranslator {
   readonly #method: Method;
   readonly #linker: Linker;
   readonly #result: string;
+  readonly #isStatic: boolean;
+  /** thisを含む */
   readonly #params: Kind[];
   readonly #locals: Bytes[] = [];
   /** Javaの変数やスタックの位置と型の組から、Wasmのローカル変数の番号へ */
@@ -136,7 +159,8 @@ class MethodTranslator {
     this.#method = method;
     this.#linker = linker;
     const { params, result } = parseDescriptor(method.descriptor);
-    this.#params = params.map(kindOf);
+    this.#isStatic = (method.flags & ACC_STATIC) !== 0;
+    this.#params = [...(this.#isStatic ? [] : ["a" as const]), ...params.map(kindOf)];
     this.#result = result;
   }
 
@@ -152,7 +176,7 @@ class MethodTranslator {
     });
     this.#blocks = splitBlocks(decode(code.bytes));
     const callsMethod = this.#blocks.some((b) => b.instructions.some((i) => i.opcode >= 0xb6 && i.opcode <= 0xba));
-    if (callsMethod) this.#savedStack = this.#newLocal("i");
+    if (callsMethod) this.#savedStack = this.#newLocal(t.i32);
     for (const frame of code.frames) {
       this.#states.set(frame.offset, {
         locals: expandLocals(frame.locals.map(kindOfVerification)),
@@ -173,7 +197,7 @@ class MethodTranslator {
       {
         out: this.out,
         emit: (block) => this.#emitBlock(this.#blocks[block]!),
-        newLocal: () => this.#newLocal("i"),
+        newLocal: () => this.#newLocal(t.i32),
       },
       alwaysDispatch,
     );
@@ -188,24 +212,24 @@ class MethodTranslator {
    */
   #withStackCheck(values: number): number[] {
     if (this.#savedStack === undefined) return this.out;
-    const { stackLeft, raise } = this.#linker;
+    const { stackLeft } = this.#linker;
     return [
       ...op.globalGet(stackLeft), ...op.localTee(this.#savedStack),
       ...op.i32Const(FRAME_BASE + FRAME_VALUE * values), ...op.i32Sub, ...op.globalSet(stackLeft),
       ...op.globalGet(stackLeft), ...op.i32Const(0), ...op.i32LtS,
-      ...op.ifStart(), ...op.i32Const(RAISE.stackOverflow), ...op.call(raise), ...op.unreachable, ...op.end,
+      ...op.ifStart(), ...this.#raise("stackOverflow"), ...op.end,
     ].concat(this.out);
   }
 
-  #newLocal(kind: Kind): number {
-    this.#locals.push(wasmType[kind]);
+  #newLocal(type: Bytes): number {
+    this.#locals.push(type);
     return this.#params.length + this.#locals.length - 1;
   }
 
   #named(name: string, kind: Kind): number {
     const key = `${name} ${kind}`;
     let number = this.#localNumbers.get(key);
-    if (number === undefined) this.#localNumbers.set(key, (number = this.#newLocal(kind)));
+    if (number === undefined) this.#localNumbers.set(key, (number = this.#newLocal(wasmType[kind])));
     return number;
   }
 
@@ -281,6 +305,10 @@ class MethodTranslator {
     } else if (opcode === 0xc6 || opcode === 0xc7) {
       this.#pop("a");
       this.#emit(op.refIsNull, opcode === 0xc7 ? op.i32Eqz : []);
+    } else if (opcode === 0xa5 || opcode === 0xa6) {
+      this.#pop("a");
+      this.#pop("a");
+      this.#emit(op.refEq, opcode === 0xa6 ? op.i32Eqz : []);
     } else if (opcode !== 0xa7 && opcode !== 0xc8) throw new UnimplementedError(describeOpcode(opcode));
 
     if (successors === 1 || this.#state.stack.length === 0) this.#spill();
@@ -349,7 +377,27 @@ class MethodTranslator {
       this.#push(to);
     } else if (opcode >= 0x94 && opcode <= 0x98) this.#emitCompare(opcode);
     else if (isReturn(instruction)) this.#emitReturn(opcode);
-    else if (opcode === 0xb8) this.#invokeStatic(this.#owner.constants.member(operand));
+    else if (opcode >= 0x2e && opcode <= 0x35) this.#emitArrayLoad(ARRAY_ELEMENTS[opcode - 0x2e]!);
+    else if (opcode >= 0x4f && opcode <= 0x56) this.#emitArrayStore(ARRAY_ELEMENTS[opcode - 0x4f]!);
+    else if (opcode === 0xb2 || opcode === 0xb4) this.#emitGetField(this.#owner.constants.member(operand), opcode === 0xb2);
+    else if (opcode === 0xb3 || opcode === 0xb5) this.#emitPutField(this.#owner.constants.member(operand), opcode === 0xb3);
+    else if (opcode >= 0xb6 && opcode <= 0xb9) this.#invoke(opcode, this.#owner.constants.member(operand));
+    else if (opcode === 0xbb) {
+      this.#emit(this.#linker.newObject(this.#owner.constants.className(operand)));
+      this.#push("a");
+    } else if (opcode === 0xbc) this.#emitNewArray(`[${PRIMITIVE_ARRAYS[operand - 4]!}`);
+    else if (opcode === 0xbd) this.#emitNewArray(arrayOf(this.#owner.constants.className(operand)));
+    else if (opcode === 0xc5) {
+      const dimensions = this.#takeKinds(Array.from({ length: instruction.increment }, () => "i" as const));
+      for (const { local } of dimensions) this.#emit(op.localGet(local), this.#linker.call("pushDimension"));
+      this.#emit(this.#linker.newMultiArray(this.#owner.constants.className(operand)));
+      this.#push("a");
+    } else if (opcode === 0xbe) {
+      const [array] = this.#takeKinds(["a"]);
+      this.#checkNull(array!.local);
+      this.#emit(op.localGet(array!.local), op.refCast(ARRAY), op.structGet(ARRAY, ARRAY_LENGTH));
+      this.#push("i");
+    } else if (opcode === 0xc0 || opcode === 0xc1) this.#emitTypeCheck(opcode === 0xc0, this.#owner.constants.className(operand));
     else throw new UnimplementedError(describeOpcode(opcode));
   }
 
@@ -358,7 +406,7 @@ class MethodTranslator {
       this.#emit(bytes);
       this.#push(kind);
     };
-    if (opcode === 0x01) constant("a", op.refNullAny);
+    if (opcode === 0x01) constant("a", op.refNull(OBJECT));
     else if (opcode <= 0x08) constant("i", op.i32Const(opcode - 0x03));
     else if (opcode <= 0x0a) constant("l", op.i64Const(BigInt(opcode - 0x09)));
     else if (opcode <= 0x0d) constant("f", op.f32Const(bitsOfFloat(opcode - 0x0b)));
@@ -451,12 +499,12 @@ class MethodTranslator {
     const simple = ARITHMETIC[operation]?.[KINDS.indexOf(kind)];
     if (simple) this.#emit(simple);
     else if (kind === "i" || kind === "l") this.#emitIntegerDivision(operation === 3, kind);
-    else if (kind === "d") this.#emit(op.call(this.#linker.remainder));
+    else if (kind === "d") this.#emit(this.#linker.call("remainder"));
     else {
       // floatの剰余はdoubleで正確に求まり、結果もfloatで正確に表せる
       const divisor = this.#temporary("f");
       this.#emit(op.localSet(divisor), op.f64PromoteF32, op.localGet(divisor), op.f64PromoteF32);
-      this.#emit(op.call(this.#linker.remainder), op.f32DemoteF64);
+      this.#emit(this.#linker.call("remainder"), op.f32DemoteF64);
     }
     this.#push(kind);
   }
@@ -468,7 +516,7 @@ class MethodTranslator {
     this.#emit(
       op.localSet(divisor), op.localSet(dividend),
       op.localGet(divisor), int ? op.i32Eqz : op.i64Eqz,
-      op.ifStart(), op.i32Const(RAISE.arithmetic), op.call(this.#linker.raise), op.unreachable, op.end,
+      op.ifStart(), this.#raise("arithmetic"), op.end,
     );
     const operands = [...op.localGet(dividend), ...op.localGet(divisor)];
     // 剰余は、最小値を-1で割ってもトラップせずに0になる
@@ -536,12 +584,140 @@ class MethodTranslator {
     this.#emit(op.return);
   }
 
-  #invokeStatic(target: MemberRef): void {
+  /** スタックの上の値を一時変数に移す。kindsは積んだ順 */
+  #takeKinds(kinds: readonly Kind[]): { kind: Kind; local: number }[] {
+    return kinds
+      .toReversed()
+      .map((kind) => {
+        this.#pop(kind);
+        const local = this.#temporary(kind);
+        this.#emit(op.localSet(local));
+        return { kind, local };
+      })
+      .reverse();
+  }
+
+  #raise(kind: keyof typeof RAISE): number[] {
+    return [...op.i32Const(RAISE[kind]), ...this.#linker.call("raise"), ...op.unreachable];
+  }
+
+  /** nullを使うとWasmはトラップし、Javaの例外にできない。先に調べる */
+  #checkNull(local: number): void {
+    this.#emit(op.localGet(local), op.refIsNull, op.ifStart(), this.#raise("nullPointer"), op.end);
+  }
+
+  #emitGetField(target: MemberRef, isStatic: boolean): void {
+    const { type, index, sign, holder } = this.#linker.field(target, isStatic);
+    if (isStatic) this.#emit(holder);
+    else {
+      const [object] = this.#takeKinds(["a"]);
+      this.#checkNull(object!.local);
+      this.#emit(op.localGet(object!.local), op.refCast(type));
+    }
+    this.#emit(sign === "S" ? op.structGetS(type, index) : sign === "U" ? op.structGetU(type, index) : op.structGet(type, index));
+    this.#push(kindOf(target.descriptor));
+  }
+
+  #emitPutField(target: MemberRef, isStatic: boolean): void {
+    const { type, index, holder } = this.#linker.field(target, isStatic);
+    const [value] = this.#takeKinds([kindOf(target.descriptor)]);
+    if (isStatic) this.#emit(holder);
+    else {
+      const [object] = this.#takeKinds(["a"]);
+      this.#checkNull(object!.local);
+      this.#emit(op.localGet(object!.local), op.refCast(type));
+    }
+    this.#emit(op.localGet(value!.local));
+    // 8ビットや16ビットの型は、書き込むときにWasmが切り詰める。booleanだけは1ビットにする
+    if (target.descriptor === "Z") this.#emit(op.i32Const(1), op.i32And);
+    this.#emit(op.structSet(type, index));
+  }
+
+  #invoke(opcode: number, target: MemberRef): void {
     const { params, result } = parseDescriptor(target.descriptor);
-    for (const param of params.toReversed()) this.#pop(kindOf(param));
-    this.#emit(this.#linker.invokeStatic(target));
+    const kinds = params.map(kindOf);
+    const receives = () => {
+      const args = this.#takeKinds(kinds);
+      const [receiver] = this.#takeKinds(["a"]);
+      this.#checkNull(receiver!.local);
+      for (const { local } of [receiver!, ...args]) this.#emit(op.localGet(local));
+      return op.localGet(receiver!.local);
+    };
+    if (opcode === 0xb8) {
+      for (const kind of kinds.toReversed()) this.#pop(kind);
+      this.#emit(this.#linker.invokeDirect(target, true));
+    } else if (opcode === 0xb7) {
+      // コンストラクタの相手は、作ったばかりのオブジェクトかthisなのでnullではない
+      if (target.name === "<init>") for (const kind of ["a" as const, ...kinds].toReversed()) this.#pop(kind);
+      else receives();
+      this.#emit(this.#linker.invokeDirect(target, false));
+    } else if (target.className.startsWith("[")) {
+      const receiver = receives();
+      if (target.name === "clone") this.#emit(this.#linker.call("cloneArray"));
+      // 配列のそのほかのメソッドは、java.lang.Objectのもの
+      else this.#emit(this.#linker.invokeVirtual({ ...target, className: "java/lang/Object" }, receiver));
+    } else if (opcode === 0xb9) this.#emit(this.#linker.invokeInterface(target, receives()));
+    else this.#emit(this.#linker.invokeVirtual(target, receives()));
     if (result !== "V") this.#push(kindOf(result));
+  }
+
+  #emitNewArray(name: string): void {
+    const [length] = this.#takeKinds(["i"]);
+    this.#emit(op.localGet(length!.local), op.i32Const(0), op.i32LtS);
+    this.#emit(op.ifStart(), op.localGet(length!.local), this.#linker.call("raiseNegativeSize"), op.unreachable, op.end);
+    this.#emit(this.#linker.classOf(name), newArray(elementOf(name.slice(1)), length!.local));
+    this.#push("a");
+  }
+
+  /** nullと範囲を調べ、要素の並びを入れたローカル変数を返す */
+  #checkElement(element: Element, array: number, index: number): number {
+    const { object, data } = arrayTypes(element);
+    const key = `elements ${element}`;
+    let elements = this.#localNumbers.get(key);
+    if (elements === undefined) this.#localNumbers.set(key, (elements = this.#newLocal(t.refNull(data))));
+    const length = [...op.localGet(elements), ...op.arrayLen];
+    this.#checkNull(array);
+    this.#emit(op.localGet(array), op.refCast(object), op.structGet(object, ARRAY_DATA), op.localSet(elements));
+    this.#emit(op.localGet(index), length, op.i32GeU);
+    this.#emit(op.ifStart(), op.localGet(index), length, this.#linker.call("raiseIndex"), op.unreachable, op.end);
+    return elements;
+  }
+
+  #emitArrayLoad(element: Element): void {
+    const [array, index] = this.#takeKinds(["a", "i"]);
+    const elements = this.#checkElement(element, array!.local, index!.local);
+    const { data } = arrayTypes(element);
+    this.#emit(op.localGet(elements), op.localGet(index!.local));
+    // baloadはbooleanの配列にも使うが、中身は0か1なので符号の扱いで変わらない
+    this.#emit(element === "B" || element === "S" ? op.arrayGetS(data) : element === "C" ? op.arrayGetU(data) : op.arrayGet(data));
+    this.#push(kindOf(element));
+  }
+
+  #emitArrayStore(element: Element): void {
+    const [array, index, value] = this.#takeKinds(["a", "i", kindOf(element)]);
+    const elements = this.#checkElement(element, array!.local, index!.local);
+    if (element === "L") {
+      this.#emit(op.localGet(value!.local), op.refIsNull, op.i32Eqz);
+      this.#emit(op.ifStart(), op.localGet(array!.local), op.localGet(value!.local), this.#linker.checkStore(), op.end);
+    }
+    this.#emit(op.localGet(elements), op.localGet(index!.local), op.localGet(value!.local), op.arraySet(arrayTypes(element).data));
+  }
+
+  /** checkcastかinstanceof */
+  #emitTypeCheck(isCast: boolean, name: string): void {
+    const [object] = this.#takeKinds(["a"]);
+    const value = op.localGet(object!.local);
+    if (isCast) {
+      this.#emit(value, op.refIsNull, op.i32Eqz, op.ifStart(), value, this.#linker.isInstance(name), op.i32Eqz);
+      this.#emit(op.ifStart(), this.#linker.raiseCast(name, value), op.end, op.end, value);
+      this.#push("a");
+    } else {
+      this.#emit(value, op.refIsNull, op.ifStart(t.i32), op.i32Const(0), op.else, value, this.#linker.isInstance(name), op.end);
+      this.#push("i");
+    }
   }
 }
 
+/** クラスの名前から、それを要素とする配列の名前を作る */
+const arrayOf = (name: string) => (name.startsWith("[") ? `[${name}` : `[L${name};`);
 const describeOpcode = (opcode: number) => `命令0x${opcode.toString(16).padStart(2, "0")}`;
