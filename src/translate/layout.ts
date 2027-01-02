@@ -2,6 +2,7 @@
 
 import { ACC_STATIC, type ClassFile, type Field, type MemberRef } from "../classfile/parser.ts";
 import { structType, type Bytes, type ModuleBuilder } from "../wasm/encoder.ts";
+import { UnimplementedError } from "./method.ts";
 import { HEADER, HEADER_SIZE, OBJECT, storageOf } from "./types.ts";
 
 /** 名前からクラスを探す。なければ例外を投げる */
@@ -26,6 +27,17 @@ export function findField(find: FindClass, target: MemberRef): { owner: ClassFil
   return search(target.className);
 }
 
+/** WebAssemblyの実装が許す、型の継承の深さ */
+const MAX_DEPTH = 63;
+
+interface Instance {
+  type: number;
+  /** ヘッダを含むフィールドの数 */
+  size: number;
+  /** 型の継承の深さ。フィールドを足さないクラスは、親と同じ型を使うので数えない */
+  depth: number;
+}
+
 /** モジュールの中で使う、クラスごとの構造体の型 */
 export class Layouts {
   readonly #m: ModuleBuilder;
@@ -33,7 +45,7 @@ export class Layouts {
   readonly #types = new Map<string, number>();
   /** インスタンスの型ごとの、ヘッダを含むフィールド */
   readonly #fields = new Map<number, readonly Bytes[]>();
-  readonly #instances = new Map<string, { type: number; size: number }>();
+  readonly #instances = new Map<string, Instance>();
 
   constructor(m: ModuleBuilder, find: FindClass) {
     this.#m = m;
@@ -48,21 +60,21 @@ export class Layouts {
     return type;
   }
 
-  /** インスタンスの型と、ヘッダを含むフィールドの数 */
-  instance(file: ClassFile): { type: number; size: number } {
-    if (file.superName === null) return { type: OBJECT, size: HEADER_SIZE };
+  instance(file: ClassFile): Instance {
+    if (file.superName === null) return { type: OBJECT, size: HEADER_SIZE, depth: 1 };
     const known = this.#instances.get(file.name);
     if (known) return known;
     const parent = this.instance(this.#find(file.superName));
     const own = ownFields(file).map((field) => storageOf(field.descriptor));
     let result = parent;
     if (own.length > 0) {
+      if (parent.depth === MAX_DEPTH) throw new UnimplementedError(`クラス${file.name}の継承が深すぎる`);
       // 子の型は、親のフィールドもすべて書く
       const inherited = this.#fields.get(parent.type) ?? HEADER;
       const fields = [...inherited, ...own];
       const type = this.#struct(fields, parent.type);
       this.#fields.set(type, fields);
-      result = { type, size: fields.length };
+      result = { type, size: fields.length, depth: parent.depth + 1 };
     }
     this.#instances.set(file.name, result);
     return result;

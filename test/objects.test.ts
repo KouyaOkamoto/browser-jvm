@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseClass, type ClassFile } from "../src/classfile/parser.ts";
@@ -11,6 +11,7 @@ import { browserJvmTarget, compare, compileJava, javaTarget, runTarget, type Sup
 import { javaBase } from "../tools/java-base.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 import { buildTestSupport } from "./support/build.ts";
+import { DEEP_INHERITANCE } from "./support/generated.ts";
 
 const fixtures = new URL("fixtures/objects/", import.meta.url).pathname;
 let classes: string;
@@ -25,6 +26,10 @@ before(() => {
       .filter((name) => name.endsWith(".java"))
       .map((name) => join(directory, name)),
   );
+  for (const [name, source] of Object.entries(DEEP_INHERITANCE)) {
+    sources.push(join(classes, `${name}.java`));
+    writeFileSync(sources.at(-1)!, source);
+  }
   compileJava(sources, classes, [support.nativeClasses]);
 });
 after(() => rmSync(classes, { recursive: true, force: true }));
@@ -48,6 +53,12 @@ test("定数のフィールドは、初期化の前から値が入っている",
   await assertMatches("ConstantFields");
 });
 
+test("継承が深すぎるクラスは、クラス名つきの未実装になる", async () => {
+  await assertMatches("Inheritance62");
+  const { problem, stderr } = await runTarget(browserJvmTarget, program("Inheritance63"));
+  assert.match(problem ?? "", /^未実装: Inheritance63/, stderr);
+  assert.match(stderr, /Inheritance63\$C62の継承が深すぎる/);
+});
 test("パッケージをまたぐ上書き、橋渡しメソッド、ひし形の継承が本物と一致する", async () => void (await assertMatches("PackagesMain")));
 
 test("java.baseの全クラスを、正しいWasmに変換できる", () => {

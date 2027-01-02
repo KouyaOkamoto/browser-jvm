@@ -5,6 +5,9 @@ public class Dispatch extends q.Middle {
     // p.Base.hiddenだけを上書きする
     int hidden() { return 100; }
 
+    // p.Baseとq.Middleの両方のwidenedを上書きする
+    public int widened() { return 300; }
+
     interface Source<T> { T get(); default int rank() { return 1; } }
     interface Left<T> extends Source<T> { default int rank() { return 2; } }
     interface Right<T> extends Source<T> {}
@@ -30,6 +33,10 @@ public class Dispatch extends q.Middle {
         TestOutput.take(d.callHidden());
         TestOutput.take(d.callMiddle());
         TestOutput.take(d.callOpen());
+        TestOutput.take(d.callWidened());
+        TestOutput.take(d.callBaseWidened());
+        TestOutput.take(new q.Middle().callWidened());
+        TestOutput.take(new q.Middle().callBaseWidened());
         TestOutput.take(new q.Middle().callHidden());
         Source<int[]> box = new Box();
         TestOutput.take(box.get()[0]);
