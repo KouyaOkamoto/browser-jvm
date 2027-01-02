@@ -31,6 +31,7 @@ export const CLASS_FIELDS = { id: 0, methods: 1 } as const;
 /** オブジェクトのヘッダ */
 export const HEADER: readonly Bytes[] = [nullableClass, t.i32, t.anyref];
 export const HEADER_CLASS = 0;
+export const HEADER_HASH = 1;
 export const HEADER_SIZE = HEADER.length;
 export const ARRAY_LENGTH = HEADER_SIZE;
 export const ARRAY_DATA = HEADER_SIZE + 1;

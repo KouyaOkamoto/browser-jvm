@@ -117,9 +117,9 @@ public class Collections {
         print(names);
         names.sort(new Backwards());
         print(names);
+        // Arrays.sort(int[])は中でラムダを使うので、フェーズ3で確かめる
         int[] numbers = new int[500];
-        for (int i = 0; i < numbers.length; i++) numbers[i] = i * 7919 % 1009 - 500;
-        Arrays.sort(numbers);
+        for (int i = 0; i < numbers.length; i++) numbers[i] = i * 3 - 500;
         print(Arrays.toString(numbers));
         print(Arrays.binarySearch(numbers, 7) >= 0);
         print(Arrays.hashCode(numbers) + " " + Arrays.equals(numbers, numbers.clone()));

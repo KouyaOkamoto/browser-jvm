@@ -26,12 +26,23 @@ export const MAX_FRAMES = 1024;
 /** JVMの内部の関数や、後で取り除くコンストラクタの分も読む */
 const CAPTURED_FRAMES = 2 * MAX_FRAMES;
 
-/** 今動いているJavaのメソッドを、内側から順に返す */
-export function captureFrames<C extends TracedClass>(classes: ReadonlyMap<string, C>): Frame<C>[] {
+/** JavaScriptのスタックを、途中で切らずに残すエラーを作る */
+export function withFullStack<E extends Error>(create: () => E): E {
   const limit = Error.stackTraceLimit;
   Error.stackTraceLimit = CAPTURED_FRAMES;
-  const stack = new Error().stack ?? "";
-  Error.stackTraceLimit = limit;
+  try {
+    return create();
+  } finally {
+    Error.stackTraceLimit = limit;
+  }
+}
+
+/** エラーを作ったときに動いていたJavaのメソッドを、内側から順に返す。省けば、今動いているメソッド */
+export function captureFrames<C extends TracedClass>(
+  classes: ReadonlyMap<string, C>,
+  error = withFullStack(() => new Error()),
+): Frame<C>[] {
+  const stack = error.stack ?? "";
   return Array.from(stack.matchAll(WASM_FRAME), ([, module, index, offset]) => {
     const owner = classes.get(module!);
     const translated = owner?.functions.get(Number(index));

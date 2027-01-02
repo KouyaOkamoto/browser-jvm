@@ -39,7 +39,7 @@ export interface TranslatedClass {
   classNames: string[];
   /** nativeメソッド。インポートのnativeの番号に対応する */
   natives: Method[];
-  /** 変換できなかったメソッド。呼ばれたときに、この配列の添字を渡して失敗する */
+  /** 変換できなかったメソッドや命令。そこまで進んだときに、この配列の添字を渡して失敗する */
   unimplemented: { method: Method; reason: string }[];
   /** 関数の番号から、元のメソッドへの対応 */
   functions: Map<number, TranslatedFunction>;
@@ -99,7 +99,7 @@ export type ImportName = keyof typeof IMPORTS;
 const TASK_RESULTS = { i: "intResult", l: "longResult", f: "floatResult", d: "doubleResult" } as const;
 
 /** 中身をWasmの命令で書けるnativeメソッド。JavaScriptを通すと、NaNのビットが変わるおそれがある */
-const INTRINSICS: Record<string, Bytes> = {
+export const INTRINSICS: Record<string, Bytes> = {
   "java/lang/Float.floatToRawIntBits(F)I": op.i32ReinterpretF32,
   "java/lang/Float.intBitsToFloat(I)F": op.f32ReinterpretI32,
   "java/lang/Double.doubleToRawLongBits(D)J": op.i64ReinterpretF64,
@@ -128,6 +128,7 @@ class ClassTranslator implements Linker {
   readonly #references: Reference[] = [];
   readonly #classNames: string[] = [];
   readonly #natives: Method[];
+  readonly #unimplemented: TranslatedClass["unimplemented"] = [];
   readonly #own = new Map<string, { method: Method; index: number }>();
   /** 変換した命令から呼ぶ、モジュールの中の小さな関数。メソッドの後に定義する */
   readonly #helpers: { type: number; locals: Bytes[]; body: number[] }[] = [];
@@ -170,7 +171,6 @@ class ClassTranslator implements Linker {
   translate(options: { alwaysDispatch?: boolean; moduleName?: string }): TranslatedClass {
     const m = this.#m;
     m.name = options.moduleName ?? "";
-    const unimplemented: TranslatedClass["unimplemented"] = [];
     const positions: number[][] = [];
     for (const { method, index } of this.#own.values()) {
       let translated: TranslatedMethod;
@@ -180,9 +180,7 @@ class ClassTranslator implements Linker {
           translated = translateMethod(this.#file, method, this, options);
         } catch (error) {
           if (!(error instanceof UnimplementedError)) throw error;
-          const body = [...op.i32Const(unimplemented.length), ...this.call("unimplemented"), ...op.unreachable];
-          translated = { locals: [], body, positions: [] };
-          unimplemented.push({ method, reason: error.message });
+          translated = { locals: [], body: [...this.unimplemented(method, error.message), ...op.unreachable], positions: [] };
         }
       }
       positions.push(translated.positions);
@@ -204,12 +202,16 @@ class ClassTranslator implements Linker {
       references: this.#references,
       classNames: this.#classNames,
       natives: this.#natives,
-      unimplemented,
+      unimplemented: this.#unimplemented,
     };
   }
 
   call(name: ImportName): number[] {
     return op.call(this.#imports[name]);
+  }
+
+  unimplemented(method: Method, reason: string): number[] {
+    return [...op.i32Const(this.#unimplemented.push({ method, reason }) - 1), ...this.call("unimplemented")];
   }
 
   raise(task: readonly number[]): number[] {

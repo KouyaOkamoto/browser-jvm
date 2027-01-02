@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { browserJvmTarget, compare, compileJava, javaTarget } from "../tools/compare/compare.ts";
+import { browserJvmTarget, compare, compileJava, javaTarget, runTarget } from "../tools/compare/compare.ts";
 import { build, runInChrome, runInJava } from "../tools/random/run.ts";
 import { buildTestSupport } from "./support/build.ts";
 
@@ -31,8 +31,21 @@ test("Stringと数値の文字列への変換が本物と一致する", () => as
 test("HashMapとArrayListが本物と一致する", () => assertMatches("Collections"));
 test("BigDecimalとBigIntegerが本物と一致する", () => assertMatches("Decimals"));
 
-test("String、HashMap、ArrayList、BigDecimalが、Chromeでも本物と一致する", async (t) => {
-  const names = ["Strings", "Collections", "Decimals"];
+test("Classの情報、フィールドのリフレクション、Atomicのクラスが本物と一致する", () => assertMatches("Reflection"));
+
+test("要素の大きさと合わない読み書きと、オブジェクトの外のメモリが本物と一致する", () => assertMatches("Buffers"));
+
+test("まだ動かないラムダまで進むと、標準ライブラリの中でも、メソッド名と呼び出し元を出して落ちる", async () => {
+  const program = { classPath: join(work, "classes"), mainClass: "PrimitiveSort", args: [], support };
+  const run = await runTarget(browserJvmTarget, program);
+  assert.equal(run.exitCode, 70);
+  assert.equal(run.problem, "未実装: java.util.DualPivotQuicksort.sort");
+  assert.match(run.stderr, /未実装: java\.util\.DualPivotQuicksort\.sort: invokedynamic/);
+  assert.match(run.stderr, /\tat java\.base\/java\.util\.Arrays\.sort\(Arrays\.java:\d+\)\n\tat PrimitiveSort\.main\(PrimitiveSort\.java:8\)/);
+});
+
+test("標準ライブラリのテストが、Chromeでも本物と一致する", async (t) => {
+  const names = ["Strings", "Collections", "Decimals", "Reflection", "Buffers"];
   const sources = Object.fromEntries(names.map((name) => [name, readFileSync(join(fixtures, `${name}.java`), "utf8")]));
   const prepared = build(sources, INLINE_CONCATENATION);
   t.after(prepared.dispose);

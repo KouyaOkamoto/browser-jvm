@@ -11,9 +11,15 @@ let classPath: string | undefined;
 let nativesFile: string | undefined;
 let baseDirectory: string | undefined;
 let alwaysDispatch = false;
+let listsMissingNatives = false;
 while (argv[0]?.startsWith("-")) {
   if (argv[0] === "--always-dispatch") {
     alwaysDispatch = true;
+    argv.shift();
+    continue;
+  }
+  if (argv[0] === "--missing-natives") {
+    listsMissingNatives = true;
     argv.shift();
     continue;
   }
@@ -25,7 +31,7 @@ while (argv[0]?.startsWith("-")) {
 }
 const [mainClass, ...programArguments] = argv;
 if (!classPath || !mainClass) {
-  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--natives ファイル.ts] [--java-base ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
+  console.error("使い方: node src/jvm/main.ts [--always-dispatch] [--missing-natives] [--natives ファイル.ts] [--java-base ディレクトリ] -cp ディレクトリ メインクラス [引数...]");
   process.exit(2);
 }
 
@@ -46,6 +52,11 @@ function write(text: string): void {
   if (output.length > 65536) flush();
 }
 
+function writeBytes(descriptor: number, bytes: Uint8Array): void {
+  flush();
+  for (let at = 0; at < bytes.length; ) at += writeSync(descriptor, bytes, at);
+}
+
 const natives: JvmOptions["natives"] =
   nativesFile && (await import(pathToFileURL(resolve(nativesFile)).href)).default(write);
 const directories = classPath.split(":");
@@ -56,18 +67,24 @@ const find = (roots: string[], name: string) => {
 const jvm = new Jvm({
   natives,
   alwaysDispatch,
+  write: writeBytes,
+  properties: { "java.class.path": classPath },
   findClass: (name) => find(directories, name),
   findBaseClass: (name) => (baseDirectory ? find([baseDirectory], name) : undefined),
 });
 
 let exitCode = 0;
 try {
-  await jvm.runMain(mainClass, programArguments);
+  try {
+    await jvm.runMain(mainClass, programArguments);
+  } finally {
+    if (listsMissingNatives) console.error([...jvm.missingNatives(), ""].join("\n"));
+  }
 } catch (error) {
   if (error instanceof UnimplementedCall) {
     record({ type: "unimplemented", method: error.method });
     flush();
-    console.error(`browser-jvm: ${error.message}`);
+    console.error([`browser-jvm: ${error.message}`, ...error.trace.map((line) => `\tat ${line}`)].join("\n"));
     process.exit(EXIT_UNIMPLEMENTED);
   }
   // それ以外は自作JVMの不具合なので、終了を記録せずに落ちる
